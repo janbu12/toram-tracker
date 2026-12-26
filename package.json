@@ -1,0 +1,34 @@
+{
+  "name": "toram-tracker",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Buku catatan digital untuk farmer spina Toram Online: multi-akun, pesanan, pengiriman bertahap, kuota gift, dan database item komunitas.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web,admin -c green,cyan,yellow \"npm run dev -w @toram/server\" \"npm run dev -w @toram/web\" \"npm run dev -w @toram/admin\"",
+    "dev:server": "npm run dev -w @toram/server",
+    "dev:web": "npm run dev -w @toram/web",
+    "dev:admin": "npm run dev -w @toram/admin",
+    "build": "npm run seed:web && npm run build -w @toram/web && npm run build -w @toram/admin",
+    "start": "npm run start -w @toram/server",
+    "typecheck": "npm run typecheck -w @toram/core && npm run typecheck -w @toram/server && npm run typecheck -w @toram/web && npm run typecheck -w @toram/admin",
+    "test": "npm run test -w @toram/core && npm run test -w @toram/server && npm run test -w @toram/web",
+    "test:e2e": "npm run test:e2e -w @toram/web",
+    "seed:web": "node scripts/build-web-seed.mjs",
+    "seed:import": "npm run seed:import -w @toram/server --",
+    "admin:create": "npm run admin:create -w @toram/server --"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "concurrently": "^10.1.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  }
+}
