@@ -19,6 +19,17 @@ describe('server configuration', () => {
     );
   });
 
+  it('does not make the API service serve static apps on Vercel by default', () => {
+    const config = loadConfig({
+      DATABASE_DRIVER: 'postgres',
+      DATABASE_URL_DEVELOPMENT: 'postgresql://development.invalid/neondb',
+      VERCEL_ENV: 'preview',
+    });
+
+    expect(config.webDistDir).toBeNull();
+    expect(config.adminDistDir).toBeNull();
+  });
+
   it('selects separate Neon URLs for development and production', () => {
     const development = loadConfig({
       DATABASE_DRIVER: 'postgres',

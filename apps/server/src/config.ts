@@ -79,7 +79,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
   const dataDir = env.DATA_DIR ? resolveConfiguredPath(env.DATA_DIR) : path.join(SERVER_ROOT, 'data');
   const defaultWebDist = path.join(REPO_ROOT, 'apps', 'web', 'dist');
   const defaultAdminDist = path.join(REPO_ROOT, 'apps', 'admin', 'dist');
-  const serveWeb = env.SERVE_WEB !== 'false';
+  const serveWeb = env.SERVE_WEB === 'true' || (!env.SERVE_WEB && !env.VERCEL_ENV);
   const webDistDir =
     env.WEB_DIST_DIR !== undefined
       ? env.WEB_DIST_DIR.trim() === ''

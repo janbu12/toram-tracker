@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+// Vercel's Fastify builder uses this direct import to detect its entrypoint.
+import type { FastifyInstance } from 'fastify';
 import { loadConfig } from './config.js';
 import { buildApp } from './app.js';
 import { countItems, getGameDataCounts, importGameData, importSeedItems } from './seed.js';
@@ -63,48 +65,49 @@ async function ensureSeedImported(
   }
 }
 
-async function main(): Promise<void> {
-  const config = loadConfig();
-  const { app, db } = buildApp(config, { logger: true });
-  await ensureSeedImported(db, config, { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) });
+const config = loadConfig();
+const built = buildApp(config, { logger: true });
+const app: FastifyInstance = built.app;
+const { db } = built;
+await ensureSeedImported(db, config, { info: (m) => app.log.info(m), warn: (m) => app.log.warn(m) });
 
-  const shutdown = async (signal: string): Promise<void> => {
-    app.log.info(`${signal} diterima, menutup server...`);
-    try {
-      await app.close();
-    } finally {
-      process.exit(0);
-    }
-  };
-  process.once('SIGINT', () => void shutdown('SIGINT'));
-  process.once('SIGTERM', () => void shutdown('SIGTERM'));
-
+const shutdown = async (signal: string): Promise<void> => {
+  app.log.info(`${signal} diterima, menutup server...`);
   try {
-    await app.listen({ port: config.port, host: config.host });
-    app.log.info(`Toram Tracker server siap di http://${config.host}:${config.port}`);
-    if (config.webDistDir && fs.existsSync(config.webDistDir)) {
-      app.log.info(`Menyajikan web dari ${config.webDistDir}`);
-    } else {
-      app.log.info('Web statis tidak disajikan (jalankan `npm run build` atau atur WEB_DIST_DIR).');
-    }
-    if (config.adminDistDir && fs.existsSync(config.adminDistDir)) {
-      app.log.info(`Menyajikan aplikasi admin dari ${config.adminDistDir}`);
-    }
-    if (!config.adminEmail) {
-      app.log.warn('ADMIN_EMAIL belum diatur; tidak ada pengguna yang bisa mengakses halaman admin.');
-    }
-    if (!config.googleClientId) {
-      app.log.warn('GOOGLE_CLIENT_ID belum diatur; login Google tidak tersedia.');
-    }
-  } catch (error) {
-    if (error instanceof HttpError) {
-      app.log.error(error.toBody().error.message);
-    } else {
-      app.log.error(error);
-    }
-    process.exitCode = 1;
     await app.close();
+  } finally {
+    process.exit(0);
   }
-}
+};
+process.once('SIGINT', () => void shutdown('SIGINT'));
+process.once('SIGTERM', () => void shutdown('SIGTERM'));
 
-void main();
+const logReady = (): void => {
+  app.log.info(`Toram Tracker server siap di http://${config.host}:${config.port}`);
+  if (config.webDistDir && fs.existsSync(config.webDistDir)) {
+    app.log.info(`Menyajikan web dari ${config.webDistDir}`);
+  } else {
+    app.log.info('Web statis tidak disajikan (jalankan `npm run build` atau atur WEB_DIST_DIR).');
+  }
+  if (config.adminDistDir && fs.existsSync(config.adminDistDir)) {
+    app.log.info(`Menyajikan aplikasi admin dari ${config.adminDistDir}`);
+  }
+  if (!config.adminEmail) {
+    app.log.warn('ADMIN_EMAIL belum diatur; tidak ada pengguna yang bisa mengakses halaman admin.');
+  }
+  if (!config.googleClientId) {
+    app.log.warn('GOOGLE_CLIENT_ID belum diatur; login Google tidak tersedia.');
+  }
+};
+
+const logListenError = async (error: unknown): Promise<void> => {
+  if (error instanceof HttpError) {
+    app.log.error(error.toBody().error.message);
+  } else {
+    app.log.error(error);
+  }
+  process.exitCode = 1;
+  await app.close();
+};
+
+void app.listen({ port: config.port, host: config.host }).then(logReady).catch(logListenError);
