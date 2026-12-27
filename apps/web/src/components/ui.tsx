@@ -238,21 +238,55 @@ export function Modal({
   testId?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
   useEffect(() => {
     if (!open) return;
+    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector =
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+      if (event.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = Array.from(ref.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? []).filter(
+        (element) => {
+          const style = window.getComputedStyle(element);
+          return !element.closest('[hidden]') && style.display !== 'none' && style.visibility !== 'hidden';
+        },
+      );
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        ref.current?.focus();
+        return;
+      }
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === ref.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
     };
     document.addEventListener('keydown', onKey);
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    const timer = window.setTimeout(() => ref.current?.focus(), 0);
+    const timer = window.setTimeout(() => {
+      const firstFocusable = ref.current?.querySelector<HTMLElement>(focusableSelector);
+      (firstFocusable ?? ref.current)?.focus();
+    }, 0);
     return () => {
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previousOverflow;
       window.clearTimeout(timer);
+      if (previouslyFocused?.isConnected) previouslyFocused.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return createPortal(
