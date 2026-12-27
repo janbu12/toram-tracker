@@ -3,7 +3,19 @@
   "services": {
     "admin": {
       "root": "apps/admin",
-      "framework": "vite"
+      "framework": "vite",
+      "routes": [
+        {
+          "src": "^/admin/(.*)$",
+          "transforms": [
+            {
+              "type": "request.path",
+              "op": "set",
+              "args": "/$1"
+            }
+          ]
+        }
+      ]
     },
     "server": {
       "root": "apps/server",
