@@ -197,6 +197,10 @@ export const submissionCreateSchema = z
     note: noteField.default(null),
     proofUrl: proofUrlField.optional(),
     proofImage: proofImageField.optional(),
+    proofImageKey: z.string().trim().min(1).max(1024).nullable().optional(),
+  })
+  .refine((value) => !(value.proofImage && value.proofImageKey), {
+    message: 'Gunakan hanya satu metode upload untuk bukti gambar.',
   })
   .refine((value) => value.kind !== 'perubahan' || (typeof value.itemId === 'number' && value.itemId > 0), {
     message: 'Pilih item yang ingin diusulkan perubahannya.',

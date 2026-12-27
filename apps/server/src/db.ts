@@ -1,8 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { DatabaseSync, backup } from 'node:sqlite';
+import type { SQLInputValue } from 'node:sqlite';
+import { Pool, types } from 'pg';
+import type { PoolClient, QueryResultRow } from 'pg';
+import { POSTGRES_SCHEMA } from './postgres-schema.js';
 
-export type Db = DatabaseSync;
+export type DbValue = string | number | bigint | null | Uint8Array;
+export interface DbRunResult {
+  changes: number;
+  lastInsertRowid: number | bigint;
+}
+
+export interface DbStatement {
+  get<T extends QueryResultRow = QueryResultRow>(...params: DbValue[]): Promise<T | undefined>;
+  all<T extends QueryResultRow = QueryResultRow>(...params: DbValue[]): Promise<T[]>;
+  run(...params: DbValue[]): Promise<DbRunResult>;
+}
+
+export interface Db {
+  prepare(sql: string): DbStatement;
+  exec(sql: string): Promise<void>;
+  transaction<T>(fn: () => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -207,6 +229,149 @@ interface LegacySubmissionRow {
   item_id: number | null;
 }
 
+class SqliteDb implements Db {
+  constructor(private readonly database: DatabaseSync) {}
+
+  prepare(sql: string): DbStatement {
+    const statement = this.database.prepare(sql);
+    return {
+      get: async <T extends QueryResultRow = QueryResultRow>(...params: DbValue[]) =>
+        statement.get(...(params as SQLInputValue[])) as T | undefined,
+      all: async <T extends QueryResultRow = QueryResultRow>(...params: DbValue[]) =>
+        statement.all(...(params as SQLInputValue[])) as T[],
+      run: async (...params: DbValue[]) => {
+        const result = statement.run(...(params as SQLInputValue[]));
+        return { changes: Number(result.changes), lastInsertRowid: result.lastInsertRowid };
+      },
+    };
+  }
+
+  async exec(sql: string): Promise<void> {
+    this.database.exec(sql);
+  }
+
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    this.database.exec('BEGIN IMMEDIATE');
+    try {
+      const result = await fn();
+      this.database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        this.database.exec('ROLLBACK');
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], 'Database transaction failed and rollback could not complete.');
+      }
+      throw error;
+    }
+  }
+
+  async close(): Promise<void> {
+    this.database.close();
+  }
+}
+
+function parameterize(sql: string): string {
+  let output = '';
+  let parameterIndex = 0;
+  let quote: "'" | '"' | null = null;
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index]!;
+    if (quote) {
+      output += char;
+      if (char === quote) {
+        if (sql[index + 1] === quote) {
+          output += sql[index + 1]!;
+          index += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (char === "'" || char === '"') {
+      quote = char;
+      output += char;
+      continue;
+    }
+    if (char === '?') {
+      parameterIndex += 1;
+      output += `$${parameterIndex}`;
+      continue;
+    }
+    output += char;
+  }
+  return output;
+}
+
+types.setTypeParser(20, (value) => Number(value));
+
+class PostgresDb implements Db {
+  private readonly pool: Pool;
+  private readonly transactionClient = new AsyncLocalStorage<PoolClient>();
+  private initialized: Promise<void> | null = null;
+
+  constructor(connectionString: string) {
+    this.pool = new Pool({ connectionString, max: 5, idleTimeoutMillis: 10_000 });
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    this.initialized ??= this.pool.query(POSTGRES_SCHEMA).then(() => undefined);
+    await this.initialized;
+  }
+
+  private async query(sql: string, params: DbValue[] = []) {
+    await this.ensureInitialized();
+    const client = this.transactionClient.getStore() ?? this.pool;
+    return client.query(parameterize(sql), params);
+  }
+
+  prepare(sql: string): DbStatement {
+    return {
+      get: async <T extends QueryResultRow = QueryResultRow>(...params: DbValue[]) => {
+        const result = await this.query(sql, params);
+        return result.rows[0] as T | undefined;
+      },
+      all: async <T extends QueryResultRow = QueryResultRow>(...params: DbValue[]) => {
+        const result = await this.query(sql, params);
+        return result.rows as T[];
+      },
+      run: async (...params: DbValue[]) => {
+        const result = await this.query(sql, params);
+        return { changes: result.rowCount ?? 0, lastInsertRowid: 0 };
+      },
+    };
+  }
+
+  async exec(sql: string): Promise<void> {
+    await this.query(sql);
+  }
+
+  async transaction<T>(fn: () => Promise<T>): Promise<T> {
+    await this.ensureInitialized();
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await this.transactionClient.run(client, fn);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch (rollbackError) {
+        throw new AggregateError([error, rollbackError], 'Database transaction failed and rollback could not complete.');
+      }
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+}
+
 function tableColumns(db: DatabaseSync, table: string): string[] {
   const rows = db.prepare(`PRAGMA table_info(${table})`).all() as unknown as Array<{ name: string }>;
   return rows.map((r) => r.name);
@@ -345,57 +510,67 @@ function migrate(db: DatabaseSync): void {
   `);
 }
 
-/** Buka database SQLite (file atau :memory:) lalu jalankan migrasi idempoten. */
-export function openDb(dbPath: string): Db {
+/** Buka Neon Postgres bila URL tersedia; selain itu gunakan SQLite untuk tes/lokal. */
+export function openDb(dbPath: string, databaseUrl: string | null = null): Db {
+  if (databaseUrl) return new PostgresDb(databaseUrl);
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
   }
-  const db = new DatabaseSync(dbPath);
+  const database = new DatabaseSync(dbPath);
   if (dbPath !== ':memory:') {
-    db.exec('PRAGMA journal_mode = WAL;');
+    database.exec('PRAGMA journal_mode = WAL;');
   }
-  db.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
-  db.exec(SCHEMA);
-  migrate(db);
-  db.exec('CREATE INDEX IF NOT EXISTS idx_submissions_user ON item_submissions (user_id, created_at)');
-  return db;
+  database.exec('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  database.exec(SCHEMA);
+  migrate(database);
+  database.exec('CREATE INDEX IF NOT EXISTS idx_submissions_user ON item_submissions (user_id, created_at)');
+  return new SqliteDb(database);
 }
 
-/** Jalankan fn dalam satu transaksi SQLite. Tidak boleh bersarang. */
-export function withTransaction<T>(db: Db, fn: () => T): T {
-  db.exec('BEGIN IMMEDIATE');
+/** Open an existing SQLite file without running schema setup or migrations. */
+export function openReadonlySqliteDb(dbPath: string): Db {
+  if (!fs.existsSync(dbPath)) throw new Error(`SQLite source database does not exist: ${dbPath}`);
+  return new SqliteDb(new DatabaseSync(dbPath, { readOnly: true }));
+}
+
+/** Create a consistent SQLite backup, including committed WAL data. */
+export async function backupSqliteDb(sourcePath: string, backupPath: string): Promise<void> {
+  if (!fs.existsSync(sourcePath)) throw new Error(`SQLite source database does not exist: ${sourcePath}`);
+  if (path.resolve(sourcePath) === path.resolve(backupPath)) {
+    throw new Error('SQLite backup path must differ from the source database path.');
+  }
+  if (fs.existsSync(backupPath)) throw new Error(`SQLite backup already exists: ${backupPath}`);
+  const source = new DatabaseSync(sourcePath, { readOnly: true });
   try {
-    const result = fn();
-    db.exec('COMMIT');
-    return result;
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // Abaikan kegagalan rollback agar error asli tetap diteruskan.
-    }
-    throw error;
+    await backup(source, backupPath);
+  } finally {
+    source.close();
   }
 }
 
-export function getMeta(db: Db, key: string): string | null {
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
+/** Jalankan fn dalam transaksi; semua query di dalamnya memakai koneksi yang sama. */
+export function withTransaction<T>(db: Db, fn: () => T | Promise<T>): Promise<T> {
+  return db.transaction(async () => await fn());
+}
+
+export async function getMeta(db: Db, key: string): Promise<string | null> {
+  const row = await db.prepare('SELECT value FROM meta WHERE key = ?').get<{ value: string }>(key);
   return row ? row.value : null;
 }
 
-export function setMeta(db: Db, key: string, value: string): void {
-  db.prepare(
+export async function setMeta(db: Db, key: string, value: string): Promise<void> {
+  await db.prepare(
     'INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
   ).run(key, value);
 }
 
-export function getMetaInt(db: Db, key: string, fallback = 0): number {
-  const raw = getMeta(db, key);
+export async function getMetaInt(db: Db, key: string, fallback = 0): Promise<number> {
+  const raw = await getMeta(db, key);
   if (raw === null) return fallback;
   const parsed = Number(raw);
   return Number.isFinite(parsed) ? Math.trunc(parsed) : fallback;
 }
 
-export function setMetaInt(db: Db, key: string, value: number): void {
-  setMeta(db, key, String(value));
+export async function setMetaInt(db: Db, key: string, value: number): Promise<void> {
+  await setMeta(db, key, String(value));
 }

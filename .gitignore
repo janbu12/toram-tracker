@@ -13,3 +13,5 @@ apps/web/playwright-report/
 apps/web/blob-report/
 apps/web/.vite/
 *.tsbuildinfo
+.neon
+.vercel/

@@ -104,5 +104,9 @@ export function resolveStoredProof(uploadDir: string, fileName: string): Resolve
 
 /** URL publik bukti gambar yang tersimpan. */
 export function proofImagePublicUrl(fileName: string | null): string | null {
-  return fileName ? `/api/uploads/${fileName}` : null;
+  if (!fileName) return null;
+  if (fileName.includes('/')) {
+    return `/api/files/${fileName.split('/').map(encodeURIComponent).join('/')}`;
+  }
+  return `/api/uploads/${encodeURIComponent(fileName)}`;
 }

@@ -9,8 +9,8 @@ import { HttpError } from '../errors.js';
 
 const GAME_SETTINGS_KEY = 'game_settings';
 
-export function getGameSettings(db: Db): GameSettings {
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(GAME_SETTINGS_KEY) as
+export async function getGameSettings(db: Db): Promise<GameSettings> {
+  const row = (await db.prepare('SELECT value FROM meta WHERE key = ?').get(GAME_SETTINGS_KEY)) as
     | { value: string }
     | undefined;
   const base: GameSettings = { ...DEFAULT_GAME_SETTINGS };
@@ -24,24 +24,24 @@ export function getGameSettings(db: Db): GameSettings {
   }
 }
 
-export function updateGameSettings(
+export async function updateGameSettings(
   db: Db,
   input: Partial<GameSettingsInput>,
   actorEmail: string | null,
   nowIso: string,
-): GameSettings {
-  const current = getGameSettings(db);
+): Promise<GameSettings> {
+  const current = await getGameSettings(db);
   const parsed = gameSettingsSchema.safeParse({ ...current, ...input });
   if (!parsed.success) {
     throw new HttpError(400, 'INVALID_SETTINGS', parsed.error.issues[0]?.message ?? 'Pengaturan game tidak valid.');
   }
   const next: GameSettings = { ...parsed.data, updatedAt: nowIso };
-  withTransaction(db, () => {
-    db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
+  await withTransaction(db, async () => {
+    await db.prepare('INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(
       GAME_SETTINGS_KEY,
       JSON.stringify(parsed.data),
     );
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail,
       action: 'settings.update',
       objectType: 'game_settings',
@@ -78,31 +78,31 @@ function rowToAnnouncement(row: AnnouncementRow): Announcement {
   };
 }
 
-export function listAnnouncements(db: Db, nowIso: string): Announcement[] {
-  const rows = db.prepare('SELECT * FROM announcements ORDER BY created_at DESC').all() as unknown as AnnouncementRow[];
+export async function listAnnouncements(db: Db, nowIso: string): Promise<Announcement[]> {
+  const rows = (await db.prepare('SELECT * FROM announcements ORDER BY created_at DESC').all()) as unknown as AnnouncementRow[];
   return rows
     .map(rowToAnnouncement)
     .filter((a) => a.active && (a.expiresAt === null || a.expiresAt > nowIso));
 }
 
-export function listAllAnnouncements(db: Db): Announcement[] {
-  const rows = db.prepare('SELECT * FROM announcements ORDER BY created_at DESC').all() as unknown as AnnouncementRow[];
+export async function listAllAnnouncements(db: Db): Promise<Announcement[]> {
+  const rows = (await db.prepare('SELECT * FROM announcements ORDER BY created_at DESC').all()) as unknown as AnnouncementRow[];
   return rows.map(rowToAnnouncement);
 }
 
-export function createAnnouncement(
+export async function createAnnouncement(
   db: Db,
   input: AnnouncementInput,
   actorEmail: string | null,
   nowIso: string,
-): Announcement {
+): Promise<Announcement> {
   const id = randomUUID();
   const active = input.active ?? true;
-  withTransaction(db, () => {
-    db.prepare(
+  await withTransaction(db, async () => {
+    await db.prepare(
       'INSERT INTO announcements (id, message, active, created_at, created_by, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
     ).run(id, input.message, active ? 1 : 0, nowIso, actorEmail ?? 'admin', input.expiresAt ?? null);
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail,
       action: 'announcement.create',
       objectType: 'announcement',
@@ -111,17 +111,17 @@ export function createAnnouncement(
       at: nowIso,
     });
   });
-  return rowToAnnouncement(db.prepare('SELECT * FROM announcements WHERE id = ?').get(id) as unknown as AnnouncementRow);
+  return rowToAnnouncement((await db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)) as unknown as AnnouncementRow);
 }
 
-export function patchAnnouncement(
+export async function patchAnnouncement(
   db: Db,
   id: string,
   input: Partial<AnnouncementInput>,
   actorEmail: string | null,
   nowIso: string,
-): Announcement {
-  const row = db.prepare('SELECT * FROM announcements WHERE id = ?').get(id) as unknown as AnnouncementRow | undefined;
+): Promise<Announcement> {
+  const row = (await db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)) as unknown as AnnouncementRow | undefined;
   if (!row) {
     throw new HttpError(404, 'ANNOUNCEMENT_NOT_FOUND', 'Pengumuman tidak ditemukan.');
   }
@@ -131,14 +131,14 @@ export function patchAnnouncement(
     active: input.active ?? (row.active !== 0),
     expiresAt: input.expiresAt !== undefined ? input.expiresAt : row.expires_at,
   };
-  withTransaction(db, () => {
-    db.prepare('UPDATE announcements SET message = ?, active = ?, expires_at = ? WHERE id = ?').run(
+  await withTransaction(db, async () => {
+    await db.prepare('UPDATE announcements SET message = ?, active = ?, expires_at = ? WHERE id = ?').run(
       next.message,
       next.active ? 1 : 0,
       next.expiresAt,
       id,
     );
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail,
       action: 'announcement.update',
       objectType: 'announcement',
@@ -148,17 +148,17 @@ export function patchAnnouncement(
       at: nowIso,
     });
   });
-  return rowToAnnouncement(db.prepare('SELECT * FROM announcements WHERE id = ?').get(id) as unknown as AnnouncementRow);
+  return rowToAnnouncement((await db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)) as unknown as AnnouncementRow);
 }
 
-export function deleteAnnouncement(db: Db, id: string, actorEmail: string | null, nowIso: string): void {
-  const row = db.prepare('SELECT * FROM announcements WHERE id = ?').get(id) as unknown as AnnouncementRow | undefined;
+export async function deleteAnnouncement(db: Db, id: string, actorEmail: string | null, nowIso: string): Promise<void> {
+  const row = (await db.prepare('SELECT * FROM announcements WHERE id = ?').get(id)) as unknown as AnnouncementRow | undefined;
   if (!row) {
     throw new HttpError(404, 'ANNOUNCEMENT_NOT_FOUND', 'Pengumuman tidak ditemukan.');
   }
-  withTransaction(db, () => {
-    db.prepare('DELETE FROM announcements WHERE id = ?').run(id);
-    addAudit(db, {
+  await withTransaction(db, async () => {
+    await db.prepare('DELETE FROM announcements WHERE id = ?').run(id);
+    await addAudit(db, {
       actorEmail,
       action: 'announcement.delete',
       objectType: 'announcement',

@@ -47,12 +47,14 @@ export function toUser(row: UserRow, now?: number): User {
   };
 }
 
-export function getUserRowById(db: Db, id: string): UserRow | undefined {
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(id) as unknown as UserRow | undefined;
+export async function getUserRowById(db: Db, id: string): Promise<UserRow | undefined> {
+  return (await db.prepare('SELECT * FROM users WHERE id = ?').get(id)) as unknown as UserRow | undefined;
 }
 
-export function getUserRowByEmail(db: Db, email: string): UserRow | undefined {
-  return db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase()) as unknown as UserRow | undefined;
+export async function getUserRowByEmail(db: Db, email: string): Promise<UserRow | undefined> {
+  return (await db.prepare('SELECT * FROM users WHERE email = ?').get(email.trim().toLowerCase())) as
+    | UserRow
+    | undefined;
 }
 
 function sha256(value: string): string {
@@ -71,21 +73,21 @@ export function safeTokenEquals(a: string | undefined, b: string): boolean {
  * Buat atau perbarui pengguna dari identitas Google. Peran admin hanya
  * diberikan kepada email yang persis sama dengan ADMIN_EMAIL di server.
  */
-export function upsertGoogleUser(
+export async function upsertGoogleUser(
   db: Db,
   identity: GoogleIdentity,
   adminEmail: string | null,
   nowIso: string,
   meta: { deviceType?: string | null; markActive?: boolean } = {},
-): User {
+): Promise<User> {
   const email = identity.email.trim().toLowerCase();
   const role: UserRole = adminEmail && email === adminEmail ? 'admin' : 'pemain';
-  const existing = db
+  const existing = (await db
     .prepare('SELECT * FROM users WHERE google_sub = ? OR email = ? ORDER BY CASE WHEN google_sub = ? THEN 0 ELSE 1 END LIMIT 1')
-    .get(identity.sub, email, identity.sub) as unknown as UserRow | undefined;
+    .get(identity.sub, email, identity.sub)) as unknown as UserRow | undefined;
   const deviceType = meta.deviceType?.trim() || null;
   if (existing) {
-    db.prepare(
+    await db.prepare(
       `UPDATE users SET google_sub = ?, email = ?, name = ?, role = ?, last_active_at = ?, last_seen_at = ?, device_type = COALESCE(?, device_type)
        WHERE id = ?`,
     ).run(
@@ -98,10 +100,10 @@ export function upsertGoogleUser(
       deviceType,
       existing.id,
     );
-    return toUser(getUserRowById(db, existing.id)!);
+    return toUser((await getUserRowById(db, existing.id))!);
   }
   const id = `u_${randomBytes(12).toString('hex')}`;
-  db.prepare(
+  await db.prepare(
     `INSERT INTO users (id, google_sub, email, name, role, status, created_at, last_active_at, last_seen_at, device_type)
      VALUES (?, ?, ?, ?, ?, 'aktif', ?, ?, ?, ?)`,
   ).run(
@@ -115,29 +117,29 @@ export function upsertGoogleUser(
     meta.markActive === false ? null : nowIso,
     deviceType,
   );
-  return toUser(getUserRowById(db, id)!);
+  return toUser((await getUserRowById(db, id))!);
 }
 
-export function createSession(
+export async function createSession(
   db: Db,
   userId: string,
   now: number,
   ttlMs: number,
   meta: { device?: string; deviceType?: string | null } = {},
-): { token: string; csrfToken: string; expiresAt: number } {
-  db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
+): Promise<{ token: string; csrfToken: string; expiresAt: number }> {
+  await db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
   const token = randomBytes(32).toString('hex');
   const csrfToken = randomBytes(24).toString('hex');
   const expiresAt = now + ttlMs;
-  db.prepare(
+  await db.prepare(
     'INSERT INTO sessions (token_hash, user_id, csrf_token, device, device_type, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   ).run(sha256(token), userId, csrfToken, meta.device ?? '', meta.deviceType ?? null, now, expiresAt);
   return { token, csrfToken, expiresAt };
 }
 
-export function getSession(db: Db, token: string | undefined, now: number): UserSession | null {
+export async function getSession(db: Db, token: string | undefined, now: number): Promise<UserSession | null> {
   if (!token) return null;
-  const row = db
+  const row = (await db
     .prepare(
       `SELECT s.token_hash, s.user_id, s.csrf_token, s.device, s.device_type AS session_device_type,
               s.created_at AS session_created_at, s.expires_at,
@@ -145,7 +147,7 @@ export function getSession(db: Db, token: string | undefined, now: number): User
               u.last_active_at, u.last_seen_at, u.device_type
        FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?`,
     )
-    .get(sha256(token)) as unknown as
+    .get(sha256(token))) as unknown as
     | (UserRow & {
         token_hash: string;
         user_id: string;
@@ -158,7 +160,7 @@ export function getSession(db: Db, token: string | undefined, now: number): User
     | undefined;
   if (!row) return null;
   if (row.expires_at <= now) {
-    db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(row.token_hash);
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(row.token_hash);
     return null;
   }
   return {
@@ -178,13 +180,13 @@ export function isAdminSessionExpired(session: UserSession, config: ServerConfig
   return now - session.createdAt > config.adminSessionTtlMs;
 }
 
-export function deleteSession(db: Db, token: string | undefined): void {
+export async function deleteSession(db: Db, token: string | undefined): Promise<void> {
   if (!token) return;
-  db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+  await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
 }
 
-export function deleteUserSessions(db: Db, userId: string): number {
-  const result = db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
+export async function deleteUserSessions(db: Db, userId: string): Promise<number> {
+  const result = await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(userId);
   return Number(result.changes ?? 0);
 }
 

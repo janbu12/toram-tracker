@@ -19,9 +19,9 @@ import type { SubmissionRow } from './submissions.js';
 import { deleteUserSessions, getUserRowById, toUser } from './auth.js';
 import type { UserRow } from './auth.js';
 
-export function listUsers(db: Db, now: number): AdminUsersResponse {
+export async function listUsers(db: Db, now: number): Promise<AdminUsersResponse> {
   const nowIso = new Date(now).toISOString();
-  const rows = db.prepare('SELECT * FROM users').all() as unknown as UserRow[];
+  const rows = (await db.prepare('SELECT * FROM users').all()) as unknown as UserRow[];
   const users: User[] = rows.map((row) => toUser(row, now));
   const activeNowIds = users.filter((u) => u.activeNow).map((u) => u.id);
   users.sort((a, b) => {
@@ -34,22 +34,22 @@ export function listUsers(db: Db, now: number): AdminUsersResponse {
   return { users, activeNowIds, serverTime: nowIso };
 }
 
-function requireUser(db: Db, id: string): UserRow {
-  const row = getUserRowById(db, id);
+async function requireUser(db: Db, id: string): Promise<UserRow> {
+  const row = await getUserRowById(db, id);
   if (!row) throw new HttpError(404, 'USER_NOT_FOUND', 'Pengguna tidak ditemukan.');
   return row;
 }
 
-export function setUserBlocked(db: Db, id: string, blocked: boolean, actorEmail: string, nowIso: string): User {
-  const row = requireUser(db, id);
+export async function setUserBlocked(db: Db, id: string, blocked: boolean, actorEmail: string, nowIso: string): Promise<User> {
+  const row = await requireUser(db, id);
   if (row.role === 'admin') {
     throw new HttpError(400, 'CANNOT_BLOCK_ADMIN', 'Akun admin tidak bisa diblokir.');
   }
   const status = blocked ? 'diblokir' : 'aktif';
-  withTransaction(db, () => {
-    db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
-    if (blocked) deleteUserSessions(db, id);
-    addAudit(db, {
+  await withTransaction(db, async () => {
+    await db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, id);
+    if (blocked) await deleteUserSessions(db, id);
+    await addAudit(db, {
       actorEmail,
       action: blocked ? 'user.block' : 'user.unblock',
       objectType: 'user',
@@ -60,15 +60,15 @@ export function setUserBlocked(db: Db, id: string, blocked: boolean, actorEmail:
       at: nowIso,
     });
   });
-  return toUser(getUserRowById(db, id)!);
+  return toUser((await getUserRowById(db, id))!);
 }
 
-export function revokeUserSessions(db: Db, id: string, actorEmail: string, nowIso: string): number {
-  const row = requireUser(db, id);
+export async function revokeUserSessions(db: Db, id: string, actorEmail: string, nowIso: string): Promise<number> {
+  const row = await requireUser(db, id);
   let removed = 0;
-  withTransaction(db, () => {
-    removed = deleteUserSessions(db, id);
-    addAudit(db, {
+  await withTransaction(db, async () => {
+    removed = await deleteUserSessions(db, id);
+    await addAudit(db, {
       actorEmail,
       action: 'user.revoke_sessions',
       objectType: 'user',
@@ -80,12 +80,12 @@ export function revokeUserSessions(db: Db, id: string, actorEmail: string, nowIs
   return removed;
 }
 
-export function getDashboard(db: Db, now: number): AdminDashboard {
+export async function getDashboard(db: Db, now: number): Promise<AdminDashboard> {
   const nowIso = new Date(now).toISOString();
   const activeCutoff = new Date(now - PRESENCE_WINDOW_MS).toISOString();
   const todayStartIso = new Date(wibDateToUtcMs(todayWib(now), 0, 0)).toISOString();
 
-  const userCounts = db
+  const userCounts = (await db
     .prepare(
       `SELECT
          COUNT(*) AS total,
@@ -95,7 +95,7 @@ export function getDashboard(db: Db, now: number): AdminDashboard {
          SUM(CASE WHEN last_active_at IS NOT NULL AND last_active_at >= ? THEN 1 ELSE 0 END) AS active_today
        FROM users`,
     )
-    .get(activeCutoff, todayStartIso) as unknown as {
+    .get(activeCutoff, todayStartIso)) as unknown as {
     total: number;
     blocked: number | null;
     admins: number | null;
@@ -103,7 +103,7 @@ export function getDashboard(db: Db, now: number): AdminDashboard {
     active_today: number | null;
   };
 
-  const submissionCounts = db
+  const submissionCounts = (await db
     .prepare(
       `SELECT
          SUM(CASE WHEN status = 'menunggu' THEN 1 ELSE 0 END) AS pending,
@@ -111,9 +111,9 @@ export function getDashboard(db: Db, now: number): AdminDashboard {
          SUM(CASE WHEN status = 'menunggu' AND kind = 'perubahan' THEN 1 ELSE 0 END) AS pending_change
        FROM item_submissions`,
     )
-    .get() as unknown as { pending: number | null; pending_new: number | null; pending_change: number | null };
+    .get()) as unknown as { pending: number | null; pending_new: number | null; pending_change: number | null };
 
-  const itemCounts = db
+  const itemCounts = (await db
     .prepare(
       `SELECT
          COUNT(*) AS total,
@@ -122,14 +122,14 @@ export function getDashboard(db: Db, now: number): AdminDashboard {
          SUM(CASE WHEN active = 0 THEN 1 ELSE 0 END) AS inactive
        FROM items`,
     )
-    .get() as unknown as {
+    .get()) as unknown as {
     total: number;
     without_stack: number | null;
     community: number | null;
     inactive: number | null;
   };
 
-  const announcements = getActiveAnnouncementCount(db, nowIso);
+  const announcements = await getActiveAnnouncementCount(db, nowIso);
 
   return {
     users: {
@@ -155,49 +155,55 @@ export function getDashboard(db: Db, now: number): AdminDashboard {
   };
 }
 
-function getActiveAnnouncementCount(db: Db, nowIso: string): number {
-  const row = db
+async function getActiveAnnouncementCount(db: Db, nowIso: string): Promise<number> {
+  const row = (await db
     .prepare(
       "SELECT COUNT(*) AS c FROM announcements WHERE active = 1 AND (expires_at IS NULL OR expires_at > ?)",
     )
-    .get(nowIso) as unknown as { c: number };
+    .get(nowIso)) as unknown as { c: number };
   return row.c;
 }
 
-export function buildAdminBackup(db: Db, now: number): AdminBackup {
+export async function buildAdminBackup(db: Db, now: number): Promise<AdminBackup> {
   const nowIso = new Date(now).toISOString();
-  const itemRows = db.prepare('SELECT * FROM items ORDER BY id ASC').all() as unknown as ItemRow[];
-  const submissionRows = db
+  const itemRows = (await db.prepare('SELECT * FROM items ORDER BY id ASC').all()) as unknown as ItemRow[];
+  const submissionRows = (await db
     .prepare('SELECT * FROM item_submissions ORDER BY created_at DESC')
-    .all() as unknown as SubmissionRow[];
-  const userRows = db.prepare('SELECT * FROM users ORDER BY created_at ASC').all() as unknown as UserRow[];
+    .all()) as unknown as SubmissionRow[];
+  const userRows = (await db.prepare('SELECT * FROM users ORDER BY created_at ASC').all()) as unknown as UserRow[];
+  const [gameSettings, announcements, submissions, auditLogs] = await Promise.all([
+    getGameSettings(db),
+    listAllAnnouncements(db),
+    Promise.all(submissionRows.map((row) => rowToSubmission(db, row))),
+    listAuditLogs(db, { limit: 500 }),
+  ]);
   return {
     format: 'toram-tracker-admin-backup',
     schemaVersion: 1,
     exportedAt: nowIso,
     items: itemRows.map(rowToCatalogItem),
-    gameSettings: getGameSettings(db),
-    announcements: listAllAnnouncements(db),
+    gameSettings,
+    announcements,
     users: userRows.map((row) => toUser(row, now)),
-    submissions: submissionRows.map((row) => rowToSubmission(db, row)),
-    auditLogs: listAuditLogs(db, { limit: 500 }).logs,
+    submissions,
+    auditLogs: auditLogs.logs,
   };
 }
 
-export function previewImport(db: Db, rawItems: unknown): ItemImportPreview {
+export async function previewImport(db: Db, rawItems: unknown): Promise<ItemImportPreview> {
   return previewSeedImport(db, rawItems);
 }
 
-export function commitImport(
+export async function commitImport(
   db: Db,
   rawItems: unknown,
   gameDataDir: string,
   actorEmail: string,
   nowIso: string,
-): ItemImportResult {
-  const stats = importSeedItems(db, rawItems, nowIso);
-  importGameData(db, gameDataDir, false);
-  addAudit(db, {
+): Promise<ItemImportResult> {
+  const stats = await importSeedItems(db, rawItems, nowIso);
+  await importGameData(db, gameDataDir, false);
+  await addAudit(db, {
     actorEmail,
     action: 'items.import',
     objectType: 'item',

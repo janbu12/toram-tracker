@@ -18,6 +18,7 @@ import { ItemFieldsEditor, emptyItemFields, itemToFields, parseItemFields } from
 import type { ItemFieldsValue } from '../ItemFields.js';
 import { Badge, Button, Field, FormError, Modal, domainErrorText } from '../ui.js';
 import { PROOF_ACCEPT_ATTRIBUTE, formatBytes, readProofFile } from '../../lib/files.js';
+import { uploadProofImage } from '../../lib/api.js';
 import { useOnline } from '../../lib/hooks.js';
 import { useAppStore } from '../../store/appStore.js';
 import { useUiStore } from '../../store/uiStore.js';
@@ -241,6 +242,7 @@ interface ProofImageState {
   bytes: number;
   mime: string;
   name: string;
+  file: File;
 }
 
 export interface SubmissionModalProps {
@@ -333,7 +335,7 @@ export function SubmissionModal({
       setProofError(result.message);
       return;
     }
-    setProofImage({ dataUrl: result.dataUrl, bytes: result.bytes, mime: result.mime, name: file.name });
+    setProofImage({ dataUrl: result.dataUrl, bytes: result.bytes, mime: result.mime, name: file.name, file });
   }
 
   function onDrop(event: DragEvent<HTMLDivElement>) {
@@ -348,6 +350,10 @@ export function SubmissionModal({
     setError(null);
     if (!auth.authenticated) {
       setError('Masuk dengan Google dulu untuk mengirim usulan item.');
+      return;
+    }
+    if (!auth.csrfToken) {
+      setError('Sesi keamanan tidak tersedia. Muat ulang halaman atau masuk kembali.');
       return;
     }
     if (!online) {
@@ -389,7 +395,6 @@ export function SubmissionModal({
       sources: parsed.value.sources,
       note: note.trim() === '' ? null : note.trim(),
       proofUrl: trimmedProofUrl === '' ? undefined : trimmedProofUrl,
-      proofImage: proofImage?.dataUrl,
     });
     if (!parsedPayload.success) {
       setError(firstZodMessage(parsedPayload.error));
@@ -397,7 +402,15 @@ export function SubmissionModal({
     }
 
     setSubmitting(true);
-    const result = await submitItem(parsedPayload.data);
+    let result;
+    try {
+      const proofImageKey = proofImage ? await uploadProofImage(proofImage.file, auth.csrfToken) : undefined;
+      result = await submitItem({ ...parsedPayload.data, proofImageKey });
+    } catch (uploadError) {
+      setSubmitting(false);
+      setError(uploadError instanceof Error ? uploadError.message : 'Upload gambar bukti gagal.');
+      return;
+    }
     setSubmitting(false);
     if (!result.ok) {
       setError(domainErrorText(result.errors));

@@ -52,7 +52,7 @@ let admin: Session;
 
 beforeEach(async () => {
   ctx = createTestContext();
-  importSeedItems(ctx.db, SEED, new Date(T0).toISOString());
+  await importSeedItems(ctx.db, SEED, new Date(T0).toISOString());
   admin = await loginAdmin(ctx);
 });
 

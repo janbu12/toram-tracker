@@ -167,6 +167,7 @@ export interface SubmissionInput {
   note?: string | null;
   proofUrl?: string | null;
   proofImage?: string | null;
+  proofImageKey?: string | null;
 }
 
 export interface StackNotice {
@@ -1585,6 +1586,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         note: input.note ?? null,
         proofUrl: input.proofUrl ?? null,
         proofImage: input.proofImage ?? null,
+        proofImageKey: input.proofImageKey ?? null,
       };
       try {
         const created = await createSubmission(payload, state.auth.csrfToken);

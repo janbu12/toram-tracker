@@ -186,7 +186,7 @@ Hasil penelusuran singkat. Sumbernya terbatas dan sebagian sudah lama, jadi perl
 
 ## Rancangan teknis
 
-PWA React dan server Fastify dengan SQLite (melanjutkan implementasi yang ada), di-hosting dengan HTTPS, penyimpanan permanen, dan cadangan otomatis. Server adalah sumber data utama. IndexedDB di device hanya salinan untuk offline dan antrean kirim. Salinan database item di device bersifat baca saja dan diperbarui dari server. Login memakai Google OpenID Connect, dan token Google diverifikasi di server.
+Implementasi saat ini memakai PWA React, server Fastify, dan SQLite. Target deployment berikutnya adalah satu project Vercel dengan Neon Postgres sebagai database utama dan Cloudflare R2 untuk file upload. Fastify akan dijalankan melalui Vercel Functions; routing publik memakai `/api/*` untuk API, `/admin/*` untuk panel admin, dan path lainnya untuk aplikasi pemain. IndexedDB di device tetap menjadi salinan offline dan antrean sinkronisasi, bukan sumber data utama. Salinan katalog item di device bersifat baca saja dan diperbarui dari server. Login memakai Google OpenID Connect dan token Google diverifikasi di server.
 
 | Entitas | Kolom utama |
 | --- | --- |
@@ -203,6 +203,35 @@ PWA React dan server Fastify dengan SQLite (melanjutkan implementasi yang ada), 
 | AuditLog | id, userId, aksi, objek, nilaiLama, nilaiBaru, waktu |
 
 Stok, progres, dan kuota dihitung dari Ledger agar tidak ada angka ganda yang bisa berbeda.
+
+## Rencana migrasi dan deployment
+
+Migrasi database dan deployment masih berlangsung. Lapisan database async untuk SQLite dan Neon Postgres serta skema Postgres idempoten sudah tersedia. Data SQLite lokal telah dicadangkan dan disalin ke branch Neon `development`; jumlah baris sudah diverifikasi dan 14 foreign key untuk relasi kolom langsung sudah ditambahkan, sementara production tidak diubah. Constraint memakai `ON DELETE RESTRICT`; referensi yang tersimpan di JSON tetap tidak ternormalisasi. SQLite tetap menjadi default lokal; deployment Vercel diwajibkan memakai Postgres. Service R2 dan upload bukti dari UI sudah tersedia; CORS bucket telah diatur untuk origin lokal Vite.
+
+### Target layanan dan batas paket gratis
+
+- **Neon Postgres:** menyimpan akun pengguna, akun game, pelanggan, pesanan, alokasi, ledger, pengaturan, katalog, dan usulan. Gunakan koneksi server-side melalui environment variable `DATABASE_URL` di production dan `DATABASE_URL_DEVELOPMENT` untuk lokal/preview; jangan mengirim kredensial database ke browser atau memakai URL production saat pengujian.
+- **Cloudflare R2:** menyimpan bukti gambar dan file upload. Bucket privat, akses melalui URL bertanda tangan, dan database hanya menyimpan object key serta metadata file. Jangan menyimpan file di disk function Vercel karena disk tersebut tidak persisten.
+- **Vercel:** satu project untuk API Fastify, aplikasi pemain, dan panel admin. API dirutekan pada `/api/*`, panel admin pada `/admin/*`, dan aplikasi pemain pada path lainnya.
+- Batas gratis yang dijadikan asumsi awal (periksa kembali sebelum rilis karena kuota dan harga provider dapat berubah): Neon menyediakan 1 GB per project dan compute otomatis sleep setelah 5 menit tanpa aktivitas; query berikutnya membangunkannya kembali. R2 Standard menyediakan 10 GB-bulan penyimpanan, 1 juta operasi Class A, 10 juta operasi Class B, dan tanpa biaya egress per bulan. Pemakaian di atas kuota dapat menimbulkan biaya.
+
+### Tahapan
+
+1. **Audit dan backup:** inventarisasi tabel, query, transaksi, constraint SQLite, sesi, dan bukti upload. Buat salinan database SQLite yang dapat dipulihkan sebelum migrasi.
+2. **Migrasi lapisan database (berjalan):** akses service dan route sudah dipindahkan ke interface async dengan adapter SQLite untuk lokal/tes dan driver Postgres untuk Neon. Skema, 14 foreign key, dan query katalog sudah diuji pada branch `development`; masih perlu uji alur aplikasi lengkap di deployment preview.
+3. **Penyimpanan file R2:** buat bucket privat dan akses S3-compatible dari server. Terapkan validasi ukuran/jenis file, key acak yang tidak memakai nama file pengguna, URL upload/download bertanda tangan, serta kebijakan CORS yang hanya mengizinkan domain aplikasi.
+4. **Impor data SQLite (selesai untuk development):** CLI melakukan dry-run, membuat backup SQLite konsisten, menolak target yang tidak ditandai development atau tidak kosong, lalu menyalin seluruh tabel dan memverifikasi jumlah baris dalam transaksi. Data sudah diverifikasi pada branch Neon `development`; production tidak diubah. Backup lokal diabaikan Git dan disimpan berdampingan dengan database SQLite.
+5. **Konfigurasi Vercel:** `vercel.json` mendefinisikan tiga Services: admin Vite pada `/admin`, server Fastify pada `/api`, dan web Vite sebagai catch-all. Browser memakai URL API same-origin; belum ada panggilan server-side antarlayanan sehingga service bindings tidak diperlukan. Konfigurasi ini belum diuji melalui `vercel dev` atau deployment preview. Isi environment variable production dan preview secara terpisah: `DATABASE_DRIVER=postgres`, `DATABASE_URL` hanya untuk production, `DATABASE_URL_DEVELOPMENT` untuk preview, serta kredensial R2 dan Google OAuth. Jangan commit nilai rahasia.
+6. **Uji preview dan cutover:** verifikasi login, isolasi data per pengguna, sinkronisasi/offline, histori ledger, batas inbox gift, serta upload dan pembacaan bukti. Setelah lolos, impor salinan SQLite terakhir, alihkan traffic ke Vercel, dan pertahankan backup SQLite sampai operasi production terverifikasi.
+
+### Kriteria selesai migrasi
+
+- Tidak ada query aplikasi yang bergantung pada SQLite atau data persisten di disk lokal Vercel.
+- Data SQLite yang dipindahkan cocok jumlahnya dan lolos pemeriksaan relasi/integritas; backup lama tetap tersedia untuk rollback.
+- Data pengguna tidak dapat diakses lintas akun, termasuk melalui endpoint API.
+- Upload bukti tetap privat dan dapat diakses pengguna/admin yang berwenang melalui mekanisme bertanda tangan.
+- Aplikasi pemain, panel admin, API, autentikasi Google, serta sinkronisasi berfungsi pada deployment Vercel satu project.
+- Pemakaian Neon dan R2 dapat dipantau terhadap batas paket gratis; tersedia peringatan atau prosedur jika kuota mendekati batas.
 
 ## Sumber data game
 
