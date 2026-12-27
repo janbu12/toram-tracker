@@ -132,9 +132,23 @@ export function HomePage() {
         title="Beranda"
         subtitle="Sekali lihat: target hari ini, stok, pengiriman, dan sisa kuota gift."
         actions={
-          <Button variant="primary" icon="sprout" onClick={() => setFarmingPreset({})} data-testid="home-farm">
-            Catat Farming
-          </Button>
+          <>
+            <Button variant="primary" icon="sprout" onClick={() => setFarmingPreset({})} data-testid="home-farm">
+              Catat Farming
+            </Button>
+            <Button variant="secondary" icon="transfer" onClick={() => setTransferOpen(true)} data-testid="home-transfer">
+              Catat Transfer
+            </Button>
+            {customers.length > 0 ? (
+              <Button variant="secondary" icon="plus" onClick={() => setOrderFormOpen(true)} data-testid="home-new-order">
+                Buat Pesanan
+              </Button>
+            ) : (
+              <Button variant="secondary" icon="userPlus" onClick={() => navigate('/customers')}>
+                Tambah Pelanggan
+              </Button>
+            )}
+          </>
         }
       />
 
@@ -168,24 +182,6 @@ export function HomePage() {
           </div>
         </div>
       </section>
-
-      <div className="btn-group">
-        <Button variant="primary" icon="sprout" onClick={() => setFarmingPreset({})}>
-          Catat Farming
-        </Button>
-        <Button variant="secondary" icon="transfer" onClick={() => setTransferOpen(true)} data-testid="home-transfer">
-          Catat Transfer
-        </Button>
-        {customers.length > 0 ? (
-          <Button variant="amber" icon="plus" onClick={() => setOrderFormOpen(true)} data-testid="home-new-order">
-            Buat Pesanan
-          </Button>
-        ) : (
-          <Button variant="amber" icon="userPlus" onClick={() => navigate('/customers')}>
-            Tambah Pelanggan
-          </Button>
-        )}
-      </div>
 
       <section className="stack">
         <div className="section-head">

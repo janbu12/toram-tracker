@@ -206,6 +206,9 @@ export function Layout() {
 
   return (
     <div className="app-frame">
+      <a className="skip-link" href="#main-content">
+        Lewati ke konten
+      </a>
       <aside className="sidebar" aria-label="Navigasi utama">
         <div className="brand">
           <img src="/icon-192.png" alt="" width={38} height={38} />
@@ -235,6 +238,11 @@ export function Layout() {
                   Kelola akun
                 </NavLink>
               </div>
+              {auth.user.role === 'admin' ? (
+                <a href="/admin" className="btn btn-secondary btn-sm" data-testid="admin-panel-link">
+                  <Icon name="shield" size={15} /> Buka Panel Admin
+                </a>
+              ) : null}
             </>
           ) : (
             <>
@@ -300,7 +308,7 @@ export function Layout() {
         </div>
       </aside>
 
-      <div className="main">
+      <main className="main" id="main-content" tabIndex={-1}>
         {!online ? (
           <div className="conn-bar" role="status" data-testid="offline-banner">
             <Icon name="info" size={15} /> Kamu sedang offline. Semua data tetap tersimpan di perangkat ini.
@@ -308,7 +316,7 @@ export function Layout() {
         ) : null}
         <AnnouncementsBanner />
         <Outlet />
-      </div>
+      </main>
 
       <nav className="bottom-nav" aria-label="Navigasi bawah">
         {BOTTOM_NAV.map((item) => (

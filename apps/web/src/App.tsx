@@ -2,6 +2,12 @@ import { useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { BrowserRouter, Link, Route, Routes, useLocation } from 'react-router-dom';
 import { APP_NAME } from '@toram/core';
+import {
+  applyColorTheme,
+  COLOR_THEME_STORAGE_KEY,
+  DEFAULT_COLOR_THEME,
+  isColorTheme,
+} from './lib/colorTheme.js';
 import { AuthModal, ConflictsModal, GuestPromptModal, StackNoticesModal } from './components/AuthModals.js';
 import { Icon } from './components/Icons.js';
 import { Layout } from './components/Layout.js';
@@ -68,6 +74,16 @@ export function App() {
     initStarted = true;
     void init();
   }, [init]);
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== COLOR_THEME_STORAGE_KEY) return;
+      const theme = isColorTheme(event.newValue) ? event.newValue : DEFAULT_COLOR_THEME;
+      applyColorTheme(theme);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   // Jam aplikasi: perbarui `now` tiap 30 detik dan saat tab kembali aktif,
   // agar hari gift, tenggat, dan masa berlaku tiket mengikuti waktu nyata.

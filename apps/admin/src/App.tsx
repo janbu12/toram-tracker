@@ -91,9 +91,10 @@ export function App() {
   const csrf = auth.csrfToken ?? '';
   return (
     <div className="shell">
+      <a className="skip-link" href="#admin-main">Lewati ke konten</a>
       <aside className="sidebar">
         <div className="brand"><span>TT</span><div><b>Toram Tracker</b><small>Admin</small></div></div>
-        <nav>
+        <nav aria-label="Bagian admin">
           {([
             ['dashboard', 'Dasbor'],
             ['submissions', 'Antrean usulan'],
@@ -104,12 +105,21 @@ export function App() {
             ['import', 'Impor & cadangan'],
             ['announcements', 'Pengumuman'],
           ] as [Tab, string][]).map(([key, label]) => (
-            <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>{label}</button>
+            <button
+              key={key}
+              type="button"
+              className={tab === key ? 'active' : ''}
+              aria-current={tab === key ? 'page' : undefined}
+              onClick={() => setTab(key)}
+            >
+              {label}
+            </button>
           ))}
         </nav>
+        <a className="player-link" href="/">Aplikasi Pemain</a>
         <button className="logout" onClick={() => void adminLogout(csrf).then(setAuth).catch((err) => setError(errorText(err)))}>Keluar</button>
       </aside>
-      <main className="content">
+      <main className="content" id="admin-main" tabIndex={-1}>
         <header className="topbar"><div><span>Admin</span><b>{auth.user.name}</b></div></header>
         {error && <div className="alert error">{error}<button onClick={() => setError('')}>Tutup</button></div>}
         {tab === 'dashboard' && <Dashboard />}

@@ -9,6 +9,16 @@ import { downloadTextFile } from '../lib/files.js';
 import { useOnline } from '../lib/hooks.js';
 import { useAppStore } from '../store/appStore.js';
 import { useUiStore } from '../store/uiStore.js';
+import {
+  applyColorTheme,
+  COLOR_THEME_STORAGE_KEY,
+  COLOR_THEMES,
+  DEFAULT_COLOR_THEME,
+  isColorTheme,
+  readSavedColorTheme,
+  saveColorTheme,
+} from '../lib/colorTheme.js';
+import type { ColorTheme } from '../lib/colorTheme.js';
 
 interface PendingImport {
   fileName: string;
@@ -57,6 +67,7 @@ export function SettingsPage() {
   const ledgerCount = useAppStore((s) => s.ledger.length);
 
   const online = useOnline();
+  const [colorTheme, setColorTheme] = useState<ColorTheme>(() => readSavedColorTheme());
 
   /* Bahasa ------------------------------------------------------- */
   const [languageDraft, setLanguageDraft] = useState<Settings['language']>(settings.language);
@@ -78,6 +89,27 @@ export function SettingsPage() {
     const result = await saveSettings(parsed.data);
     setSavingLanguage(false);
     if (!result.ok) setLanguageError(domainErrorText(result.errors));
+  }
+
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== COLOR_THEME_STORAGE_KEY) return;
+      const theme = isColorTheme(event.newValue) ? event.newValue : DEFAULT_COLOR_THEME;
+      setColorTheme(theme);
+      applyColorTheme(theme);
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  function chooseColorTheme(theme: ColorTheme) {
+    setColorTheme(theme);
+    try {
+      saveColorTheme(theme);
+    } catch {
+      applyColorTheme(theme);
+      toast('Tema diterapkan, tetapi tidak dapat disimpan di perangkat ini.', 'error');
+    }
   }
 
   /* Keluar ------------------------------------------------------- */
@@ -190,6 +222,39 @@ export function SettingsPage() {
       />
 
       <div className="settings-grid">
+        <section className="card stack" aria-labelledby="settings-theme-title">
+          <div>
+            <h2 className="card-title" id="settings-theme-title">
+              <Icon name="target" size={18} /> Tema warna
+            </h2>
+            <div className="card-sub">
+              Pilih aksen warna aplikasi. Tema diterapkan langsung dan disimpan di perangkat ini, termasuk untuk panel admin.
+            </div>
+          </div>
+          <fieldset className="theme-picker">
+            <legend className="sr-only">Pilih tema warna</legend>
+            <div className="theme-options">
+              {COLOR_THEMES.map((theme) => (
+                <label key={theme.id} className={`theme-option${colorTheme === theme.id ? ' selected' : ''}`}>
+                  <input
+                    type="radio"
+                    name="color-theme"
+                    value={theme.id}
+                    checked={colorTheme === theme.id}
+                    onChange={() => chooseColorTheme(theme.id)}
+                    data-testid={`theme-${theme.id}`}
+                  />
+                  <span className={`theme-swatch theme-swatch-${theme.id}`} aria-hidden="true" />
+                  <span className="theme-option-copy">
+                    <span className="strong">{theme.name}</span>
+                    <span className="tiny muted">{theme.description}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </section>
+
         {/* Akun & sinkronisasi */}
         <section className="card stack" aria-labelledby="settings-account-title">
           <div>
