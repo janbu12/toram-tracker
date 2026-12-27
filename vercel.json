@@ -24,15 +24,10 @@
   ],
   "rewrites": [
     {
-      "source": "/admin",
+      "source": "/admin/:path*",
       "destination": {
-        "service": "admin"
-      }
-    },
-    {
-      "source": "/admin/(.*)",
-      "destination": {
-        "service": "admin"
+        "service": "admin",
+        "path": "/:path*"
       }
     },
     {
