@@ -127,6 +127,37 @@ export function createSubmission(
   return request<SubmissionCreatedResponse>('POST', '/api/submissions', { body: payload, csrf });
 }
 
+export async function uploadProofImage(file: File, csrf: string): Promise<string> {
+  const intent = await request<{
+    key: string;
+    uploadUrl: string;
+    headers: Record<string, string>;
+  }>('POST', '/api/upload', {
+    body: { fileName: file.name, contentType: file.type, size: file.size },
+    csrf,
+  });
+
+  let uploaded: Response;
+  try {
+    uploaded = await fetch(intent.uploadUrl, {
+      method: 'PUT',
+      headers: intent.headers,
+      body: file,
+    });
+  } catch {
+    throw new ApiError('Upload ke penyimpanan gagal. Periksa koneksi dan pengaturan CORS bucket R2.', 'R2_UPLOAD_FAILED', 0);
+  }
+  if (!uploaded.ok) {
+    throw new ApiError('Cloudflare R2 menolak upload. Periksa izin bucket dan konfigurasi CORS.', 'R2_UPLOAD_FAILED', uploaded.status);
+  }
+
+  await request('POST', '/api/upload/complete', {
+    body: { key: intent.key, size: file.size, contentType: file.type },
+    csrf,
+  });
+  return intent.key;
+}
+
 export function fetchMySubmissions(): Promise<{ submissions: ItemSubmission[] }> {
   return request<{ submissions: ItemSubmission[] }>('GET', '/api/submissions/mine');
 }

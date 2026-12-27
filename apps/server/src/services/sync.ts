@@ -45,8 +45,8 @@ const SCHEMAS = {
   stockTargets: stockTargetSchema,
 } as const;
 
-export function getUserSettings(db: Db, userId: string): Settings {
-  const row = db.prepare('SELECT data FROM user_settings WHERE user_id = ?').get(userId) as
+export async function getUserSettings(db: Db, userId: string): Promise<Settings> {
+  const row = (await db.prepare('SELECT data FROM user_settings WHERE user_id = ?').get(userId)) as
     | { data: string }
     | undefined;
   if (!row) return { language: 'id' };
@@ -58,9 +58,9 @@ export function getUserSettings(db: Db, userId: string): Settings {
   }
 }
 
-export function getUserData(db: Db, userId: string): AppDataCollections {
-  const read = <T>(table: string): T[] =>
-    (db.prepare(`SELECT data FROM ${table} WHERE user_id = ?`).all(userId) as unknown as Array<{ data: string }>)
+export async function getUserData(db: Db, userId: string): Promise<AppDataCollections> {
+  const read = async <T>(table: string): Promise<T[]> =>
+    ((await db.prepare(`SELECT data FROM ${table} WHERE user_id = ?`).all(userId)) as unknown as Array<{ data: string }>)
       .map((row) => {
         try {
           return JSON.parse(row.data) as T;
@@ -70,9 +70,9 @@ export function getUserData(db: Db, userId: string): AppDataCollections {
       })
       .filter((value): value is T => value !== null);
 
-  const orderRows = db
+  const orderRows = (await db
     .prepare('SELECT data, version FROM user_orders WHERE user_id = ?')
-    .all(userId) as unknown as Array<{ data: string; version: number }>;
+    .all(userId)) as unknown as Array<{ data: string; version: number }>;
   const orders: Order[] = [];
   for (const row of orderRows) {
     try {
@@ -84,57 +84,72 @@ export function getUserData(db: Db, userId: string): AppDataCollections {
     }
   }
 
+  const [accounts, customers, allocations, ledger, stockTargets, settings] = await Promise.all([
+    read<AppDataCollections['accounts'][number]>('user_accounts'),
+    read<AppDataCollections['customers'][number]>('user_customers'),
+    read<AppDataCollections['allocations'][number]>('user_allocations'),
+    read<AppDataCollections['ledger'][number]>('user_ledger'),
+    read<AppDataCollections['stockTargets'][number]>('user_stock_targets'),
+    getUserSettings(db, userId),
+  ]);
   return {
-    accounts: read('user_accounts'),
-    customers: read('user_customers'),
+    accounts,
+    customers,
     orders,
-    allocations: read('user_allocations'),
-    ledger: read('user_ledger'),
-    stockTargets: read('user_stock_targets'),
-    settings: getUserSettings(db, userId),
+    allocations,
+    ledger,
+    stockTargets,
+    settings,
   };
 }
 
-export function getUserSnapshot(db: Db, userId: string, now: number): UserDataSnapshot {
+export async function getUserSnapshot(db: Db, userId: string, now: number): Promise<UserDataSnapshot> {
   const nowIso = new Date(now).toISOString();
+  const [data, catalogVersion, gameSettings, announcements, submissions] = await Promise.all([
+    getUserData(db, userId),
+    getCatalogVersion(db),
+    getGameSettings(db),
+    listAnnouncements(db, nowIso),
+    listUserSubmissions(db, userId),
+  ]);
   return {
-    ...getUserData(db, userId),
+    ...data,
     userId,
     serverTime: nowIso,
-    catalogVersion: getCatalogVersion(db),
-    gameSettings: getGameSettings(db),
-    announcements: listAnnouncements(db, nowIso),
-    submissions: listUserSubmissions(db, userId),
+    catalogVersion,
+    gameSettings,
+    announcements,
+    submissions,
   };
 }
 
-function markProcessed(db: Db, userId: string, mutationId: string, nowIso: string): void {
-  db.prepare(
-    'INSERT OR IGNORE INTO user_sync_mutations (user_id, mutation_id, processed_at) VALUES (?, ?, ?)',
+async function markProcessed(db: Db, userId: string, mutationId: string, nowIso: string): Promise<void> {
+  await db.prepare(
+    'INSERT INTO user_sync_mutations (user_id, mutation_id, processed_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING',
   ).run(userId, mutationId, nowIso);
 }
 
-function isProcessed(db: Db, userId: string, mutationId: string): boolean {
+async function isProcessed(db: Db, userId: string, mutationId: string): Promise<boolean> {
   return Boolean(
-    db
+    await db
       .prepare('SELECT 1 AS x FROM user_sync_mutations WHERE user_id = ? AND mutation_id = ?')
       .get(userId, mutationId),
   );
 }
 
-function updateSettings(db: Db, userId: string, data: unknown, nowIso: string): void {
+async function updateSettings(db: Db, userId: string, data: unknown, nowIso: string): Promise<void> {
   const parsed = settingsSchema.safeParse(data);
   if (!parsed.success) {
     throw new HttpError(400, 'INVALID_SYNC_DATA', 'Data pengaturan tidak valid.');
   }
-  db.prepare(
+  await db.prepare(
     `INSERT INTO user_settings (user_id, data, updated_at) VALUES (?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`,
   ).run(userId, JSON.stringify(parsed.data), nowIso);
 }
 
-function getStoredOrder(db: Db, userId: string, id: string): { order: Order; version: number } | null {
-  const row = db.prepare('SELECT data, version FROM user_orders WHERE user_id = ? AND id = ?').get(userId, id) as
+async function getStoredOrder(db: Db, userId: string, id: string): Promise<{ order: Order; version: number } | null> {
+  const row = (await db.prepare('SELECT data, version FROM user_orders WHERE user_id = ? AND id = ?').get(userId, id)) as
     | { data: string; version: number }
     | undefined;
   if (!row) return null;
@@ -154,33 +169,33 @@ function getStoredOrder(db: Db, userId: string, id: string): { order: Order; ver
  * - Order memakai pemeriksaan versi optimistis; versi lama ditolak sebagai konflik.
  * - `mergeGuest`: entitas yang sudah ada di server tidak ditimpa.
  */
-export function applySync(
+export async function applySync(
   db: Db,
   userId: string,
   input: { mutations: SyncMutation[]; mergeGuest?: boolean },
   now: number,
-): SyncResponse {
+): Promise<SyncResponse> {
   const nowIso = new Date(now).toISOString();
   const accepted: string[] = [];
   const skipped: string[] = [];
   const conflicts: SyncConflict[] = [];
   const mergeGuest = input.mergeGuest === true;
 
-  withTransaction(db, () => {
+  await withTransaction(db, async () => {
     for (const mutation of input.mutations) {
-      if (isProcessed(db, userId, mutation.id)) {
+      if (await isProcessed(db, userId, mutation.id)) {
         skipped.push(mutation.id);
         continue;
       }
 
       if (mutation.collection === 'settings') {
         if (mutation.op === 'delete') {
-          markProcessed(db, userId, mutation.id, nowIso);
+          await markProcessed(db, userId, mutation.id, nowIso);
           skipped.push(mutation.id);
           continue;
         }
-        updateSettings(db, userId, mutation.data, nowIso);
-        markProcessed(db, userId, mutation.id, nowIso);
+        await updateSettings(db, userId, mutation.data, nowIso);
+        await markProcessed(db, userId, mutation.id, nowIso);
         accepted.push(mutation.id);
         continue;
       }
@@ -195,7 +210,7 @@ export function applySync(
         }
         const order: Order = { ...parsed.data, id: mutation.entityId };
         delete (order as Partial<Order> & { version?: number }).version;
-        const existing = getStoredOrder(db, userId, order.id);
+        const existing = await getStoredOrder(db, userId, order.id);
         if (!existing) {
           if (!mergeGuest && typeof mutation.baseVersion === 'number' && mutation.baseVersion > 0) {
             conflicts.push({
@@ -208,18 +223,18 @@ export function applySync(
             continue;
           }
           order.version = 1;
-          db.prepare('INSERT INTO user_orders (user_id, id, data, version, updated_at) VALUES (?, ?, ?, 1, ?)').run(
+          await db.prepare('INSERT INTO user_orders (user_id, id, data, version, updated_at) VALUES (?, ?, ?, 1, ?)').run(
             userId,
             order.id,
             JSON.stringify(order),
             nowIso,
           );
-          markProcessed(db, userId, mutation.id, nowIso);
+          await markProcessed(db, userId, mutation.id, nowIso);
           accepted.push(mutation.id);
           continue;
         }
         if (mergeGuest) {
-          markProcessed(db, userId, mutation.id, nowIso);
+          await markProcessed(db, userId, mutation.id, nowIso);
           skipped.push(mutation.id);
           continue;
         }
@@ -235,14 +250,14 @@ export function applySync(
         }
         const nextVersion = existing.version + 1;
         order.version = nextVersion;
-        db.prepare('UPDATE user_orders SET data = ?, version = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(
+        await db.prepare('UPDATE user_orders SET data = ?, version = ?, updated_at = ? WHERE user_id = ? AND id = ?').run(
           JSON.stringify(order),
           nextVersion,
           nowIso,
           userId,
           order.id,
         );
-        markProcessed(db, userId, mutation.id, nowIso);
+        await markProcessed(db, userId, mutation.id, nowIso);
         accepted.push(mutation.id);
         continue;
       }
@@ -253,14 +268,14 @@ export function applySync(
       }
       const schema = SCHEMAS[mutation.collection as keyof typeof SCHEMAS] as z.ZodType<{ id: string }>;
       const exists = Boolean(
-        db.prepare(`SELECT 1 AS x FROM ${spec.table} WHERE user_id = ? AND id = ?`).get(userId, mutation.entityId),
+        await db.prepare(`SELECT 1 AS x FROM ${spec.table} WHERE user_id = ? AND id = ?`).get(userId, mutation.entityId),
       );
       if (mutation.op === 'delete') {
         if (mutation.collection === 'accounts' || mutation.collection === 'customers' || mutation.collection === 'ledger') {
           throw new HttpError(400, 'DELETE_UNSUPPORTED', 'Data ini tidak dihapus; arsipkan atau batalkan lewat entri pembalik.');
         }
-        db.prepare(`DELETE FROM ${spec.table} WHERE user_id = ? AND id = ?`).run(userId, mutation.entityId);
-        markProcessed(db, userId, mutation.id, nowIso);
+        await db.prepare(`DELETE FROM ${spec.table} WHERE user_id = ? AND id = ?`).run(userId, mutation.entityId);
+        await markProcessed(db, userId, mutation.id, nowIso);
         accepted.push(mutation.id);
         continue;
       }
@@ -278,11 +293,11 @@ export function applySync(
         skipped.push(mutation.id);
         continue;
       }
-      db.prepare(
+      await db.prepare(
         `INSERT INTO ${spec.table} (user_id, id, data, ${spec.timeColumn}) VALUES (?, ?, ?, ?)
          ON CONFLICT(user_id, id) DO UPDATE SET data = excluded.data, ${spec.timeColumn} = excluded.${spec.timeColumn}`,
       ).run(userId, mutation.entityId, JSON.stringify(entity), nowIso);
-      markProcessed(db, userId, mutation.id, nowIso);
+      await markProcessed(db, userId, mutation.id, nowIso);
       accepted.push(mutation.id);
     }
   });
@@ -291,7 +306,7 @@ export function applySync(
     accepted,
     skipped,
     conflicts,
-    data: getUserSnapshot(db, userId, now),
+    data: await getUserSnapshot(db, userId, now),
   };
 }
 

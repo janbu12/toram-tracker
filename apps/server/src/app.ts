@@ -4,10 +4,12 @@ import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import cookie from '@fastify/cookie';
 import fastifyStatic from '@fastify/static';
+import { z } from 'zod';
 import {
   APP_NAME,
   APP_VERSION,
   PRESENCE_WINDOW_MS,
+  PROOF_MIME_TYPES,
   adminApproveSchema,
   adminItemCreateSchema,
   adminItemPatchSchema,
@@ -63,7 +65,8 @@ import {
   patchSubmission,
   rejectSubmission,
 } from './services/submissions.js';
-import { resolveStoredProof } from './services/uploads.js';
+import { resolveStoredProof, sniffImageMime } from './services/uploads.js';
+import { createUserObjectKey, getR2Storage } from './services/r2.js';
 import {
   applySync,
   getUserSnapshot,
@@ -114,8 +117,21 @@ function parseOptionalNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+const uploadIntentSchema = z.object({
+  fileName: z.string().trim().min(1).max(255),
+  contentType: z.enum(PROOF_MIME_TYPES),
+  size: z.number().int().min(1),
+  category: z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}$/).default('submission-proof'),
+});
+
+const uploadCompleteSchema = z.object({
+  key: z.string().min(1).max(1024),
+  size: z.number().int().min(1),
+  contentType: z.enum(PROOF_MIME_TYPES),
+});
+
 export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): BuiltApp {
-  const db = openDb(config.dbPath);
+  const db = openDb(config.dbPath, config.databaseUrl);
   const now = (): number => config.now();
 
   const app = Fastify({
@@ -142,7 +158,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     const url = (request.url.split('?')[0] ?? '');
     if (!url.startsWith('/api/')) return;
     const token = request.cookies[SESSION_COOKIE];
-    const session = getSession(db, token, now());
+    const session = await getSession(db, token, now());
     request.authSession = session;
     if (session && session.user.status === 'diblokir') {
       return reply
@@ -171,22 +187,52 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     return session;
   }
 
-  function requireAdmin(request: FastifyRequest): UserSession {
+  async function validateR2Proof(
+    key: string,
+    expected?: { size: number; contentType: string },
+  ): Promise<{ size: number; contentType: string }> {
+    const storage = getR2Storage(config, app.log);
+    const stored = await storage.headObject(key);
+    if (stored.size > config.proofMaxBytes) {
+      await storage.deleteObject(key);
+      throw new HttpError(413, 'PROOF_TOO_LARGE', 'Ukuran file tidak diizinkan.');
+    }
+    if (
+      typeof stored.contentType !== 'string' ||
+      !(PROOF_MIME_TYPES as readonly string[]).includes(stored.contentType)
+    ) {
+      await storage.deleteObject(key);
+      throw new HttpError(400, 'UPLOAD_VALIDATION_FAILED', 'Tipe file upload tidak diizinkan.');
+    }
+    if (expected !== undefined && (stored.size !== expected.size || stored.contentType !== expected.contentType)) {
+      await storage.deleteObject(key);
+      throw new HttpError(400, 'UPLOAD_VALIDATION_FAILED', 'Ukuran atau tipe file upload tidak cocok.');
+    }
+    const firstBytes = await storage.getObject(key, 'bytes=0-11');
+    const signature = firstBytes.Body ? Buffer.from(await firstBytes.Body.transformToByteArray()) : Buffer.alloc(0);
+    if (sniffImageMime(signature) !== stored.contentType) {
+      await storage.deleteObject(key);
+      throw new HttpError(400, 'UPLOAD_VALIDATION_FAILED', 'Isi file tidak cocok dengan tipe gambar yang diklaim.');
+    }
+    return { size: stored.size, contentType: stored.contentType };
+  }
+
+  async function requireAdmin(request: FastifyRequest): Promise<UserSession> {
     const session = request.authSession;
     if (!session) throw new HttpError(401, 'UNAUTHORIZED', 'Sesi admin tidak valid. Silakan masuk kembali.');
     if (session.user.role !== 'admin') {
       throw new HttpError(403, 'FORBIDDEN', 'Halaman ini hanya untuk admin.');
     }
     if (isAdminSessionExpired(session, config, now()) || session.expiresAt <= now()) {
-      deleteSession(db, request.cookies[SESSION_COOKIE]);
+      await deleteSession(db, request.cookies[SESSION_COOKIE]);
       request.authSession = null;
       throw new HttpError(401, 'ADMIN_SESSION_EXPIRED', 'Sesi admin sudah berakhir. Silakan masuk kembali.');
     }
     return session;
   }
 
-  function requireAdminMutation(request: FastifyRequest): UserSession {
-    const session = requireAdmin(request);
+  async function requireAdminMutation(request: FastifyRequest): Promise<UserSession> {
+    const session = await requireAdmin(request);
     requireCsrf(request, session);
     return session;
   }
@@ -209,7 +255,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
   ): Promise<AuthSessionInfo> {
     const current = now();
     const nowIso = new Date(current).toISOString();
-    const user = upsertGoogleUser(db, identity, config.adminEmail, nowIso, { deviceType: meta.deviceType ?? null });
+    const user = await upsertGoogleUser(db, identity, config.adminEmail, nowIso, { deviceType: meta.deviceType ?? null });
     if (mode === 'admin' && user.role !== 'admin') {
       throw new HttpError(403, 'FORBIDDEN', 'Akun Google ini bukan admin Toram Tracker.');
     }
@@ -217,8 +263,8 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
       throw new HttpError(403, 'ACCOUNT_BLOCKED', 'Akun kamu diblokir. Hubungi admin bila menurutmu ini keliru.');
     }
     const ttl = mode === 'admin' ? config.adminSessionTtlMs : config.sessionTtlMs;
-    const session = createSession(db, user.id, current, ttl, meta);
-    addAudit(db, { actorEmail: user.email, action: 'auth.login', objectType: 'user', objectId: user.id, at: nowIso });
+    const session = await createSession(db, user.id, current, ttl, meta);
+    await addAudit(db, { actorEmail: user.email, action: 'auth.login', objectType: 'user', objectId: user.id, at: nowIso });
     setSessionCookie(reply, session.token, ttl);
     reply.header('Cache-Control', 'no-store');
     return sessionInfo({
@@ -263,24 +309,35 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
   /* Rute publik & autentikasi                                         */
   /* ---------------------------------------------------------------- */
 
-  app.get('/api/health', async () => ({
-    ok: true,
-    name: APP_NAME,
-    version: APP_VERSION,
-    time: new Date(now()).toISOString(),
-    catalogVersion: getCatalogVersion(db),
-    items: countItems(db),
-    gameData: getGameDataCounts(db),
-  }));
+  app.get('/api/health', async () => {
+    const [catalogVersion, items, gameData] = await Promise.all([
+      getCatalogVersion(db),
+      countItems(db),
+      getGameDataCounts(db),
+    ]);
+    return {
+      ok: true,
+      name: APP_NAME,
+      version: APP_VERSION,
+      time: new Date(now()).toISOString(),
+      catalogVersion,
+      items,
+      gameData,
+    };
+  });
 
   app.get('/api/auth/config', async (): Promise<AuthConfigResponse> => {
     const current = now();
     const nowIso = new Date(current).toISOString();
+    const [gameSettings, announcements] = await Promise.all([
+      getGameSettings(db),
+      listAnnouncements(db, nowIso),
+    ]);
     return {
       googleClientId: config.googleClientId,
       testAuth: config.testAuth,
-      gameSettings: getGameSettings(db),
-      announcements: listAnnouncements(db, nowIso),
+      gameSettings,
+      announcements,
       serverTime: nowIso,
     };
   });
@@ -316,7 +373,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
   app.post('/api/auth/logout', async (request, reply) => {
     const session = request.authSession;
     if (session) requireCsrf(request, session);
-    deleteSession(db, request.cookies[SESSION_COOKIE]);
+    await deleteSession(db, request.cookies[SESSION_COOKIE]);
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     reply.header('Cache-Control', 'no-store');
     return sessionInfo(null);
@@ -331,10 +388,10 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
       const parsed = heartbeatSchema.safeParse(request.body);
       if (parsed.success && parsed.data.deviceType) deviceType = parsed.data.deviceType;
     }
-    db.prepare(
+    await db.prepare(
       'UPDATE users SET last_seen_at = ?, last_active_at = ?, device_type = COALESCE(?, device_type) WHERE id = ?',
     ).run(nowIso, nowIso, deviceType, session.userId);
-    db.prepare('UPDATE sessions SET device_type = COALESCE(?, device_type) WHERE token_hash = ?').run(
+    await db.prepare('UPDATE sessions SET device_type = COALESCE(?, device_type) WHERE token_hash = ?').run(
       deviceType,
       session.tokenHash,
     );
@@ -365,6 +422,77 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     return reply.send(fs.createReadStream(upload.filePath));
   });
 
+  app.post('/api/upload', async (request) => {
+    const session = requireUserMutation(request);
+    const input = parseWith(uploadIntentSchema, request.body);
+    if (input.size > config.proofMaxBytes) {
+      throw new HttpError(
+        413,
+        'PROOF_TOO_LARGE',
+        `Ukuran file melebihi batas ${Math.round(config.proofMaxBytes / (1024 * 1024))} MB.`,
+        { maxBytes: config.proofMaxBytes, actualBytes: input.size },
+      );
+    }
+    const key = createUserObjectKey(session.userId, input.category, input.fileName);
+    const uploadUrl = await getR2Storage(config, app.log).getPresignedUrl(key, 600, 'PUT', {
+      contentType: input.contentType,
+      contentLength: input.size,
+    });
+    return {
+      key,
+      uploadUrl,
+      expiresIn: 600,
+      headers: { 'Content-Type': input.contentType },
+    };
+  });
+
+  app.post('/api/upload/complete', async (request) => {
+    const session = requireUserMutation(request);
+    const input = parseWith(uploadCompleteSchema, request.body);
+    if (!input.key.startsWith(`${session.userId}/`) || input.key.split('/').some((part) => part === '..')) {
+      throw new HttpError(404, 'R2_OBJECT_NOT_FOUND', 'File tidak ditemukan.');
+    }
+    if (input.size > config.proofMaxBytes) {
+      throw new HttpError(413, 'PROOF_TOO_LARGE', 'Ukuran file tidak diizinkan.');
+    }
+    const stored = await validateR2Proof(input.key, input);
+    return { key: input.key, ...stored };
+  });
+
+  app.get('/api/files/*', async (request, reply) => {
+    const session = requireUser(request);
+    const params = request.params as { '*': string };
+    const key = params['*'];
+    if (
+      !key ||
+      key.length > 1024 ||
+      key.includes('\0') ||
+      key.split('/').some((part) => part === '..') ||
+      (session.user.role !== 'admin' && !key.startsWith(`${session.userId}/`))
+    ) {
+      throw new HttpError(404, 'R2_OBJECT_NOT_FOUND', 'File tidak ditemukan.');
+    }
+    const url = await getR2Storage(config, app.log).getPresignedUrl(key, 300, 'GET');
+    return reply.code(302).header('Location', url).send();
+  });
+
+  app.delete('/api/files/*', async (request) => {
+    const session = requireUserMutation(request);
+    const params = request.params as { '*': string };
+    const key = params['*'];
+    if (
+      !key ||
+      key.length > 1024 ||
+      key.includes('\0') ||
+      key.split('/').some((part) => part === '..') ||
+      (session.user.role !== 'admin' && !key.startsWith(`${session.userId}/`))
+    ) {
+      throw new HttpError(404, 'R2_OBJECT_NOT_FOUND', 'File tidak ditemukan.');
+    }
+    await getR2Storage(config, app.log).deleteObject(key);
+    return { ok: true };
+  });
+
   /* ---------------------------------------------------------------- */
   /* Sinkronisasi data pengguna                                        */
   /* ---------------------------------------------------------------- */
@@ -390,7 +518,16 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
       throw new HttpError(403, 'ADMIN_CANNOT_SUBMIT', 'Akun admin tidak dapat mengirim usulan item.');
     }
     const body = parseWith(submissionCreateSchema, request.body);
-    const created = createSubmission(db, {
+    if (
+      body.proofImageKey &&
+      (!body.proofImageKey.startsWith(`${session.userId}/`) ||
+        body.proofImageKey.includes('\0') ||
+        body.proofImageKey.split('/').some((part) => part === '..'))
+    ) {
+      throw new HttpError(404, 'R2_OBJECT_NOT_FOUND', 'File tidak ditemukan.');
+    }
+    if (body.proofImageKey) await validateR2Proof(body.proofImageKey);
+    const created = await createSubmission(db, {
       kind: body.kind,
       itemId: body.itemId ?? null,
       name: body.name,
@@ -404,10 +541,11 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
       note: body.note,
       proofUrl: body.proofUrl ?? null,
       proofImage: body.proofImage ?? null,
+      proofImageKey: body.proofImageKey ?? null,
       user: session.user,
       uploadDir: config.uploadDir,
       proofMaxBytes: config.proofMaxBytes,
-      submissionLimitPerDay: getGameSettings(db).submissionLimitPerDay,
+      submissionLimitPerDay: (await getGameSettings(db)).submissionLimitPerDay,
       now: now(),
     });
     return reply.status(201).send(created);
@@ -415,17 +553,17 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
 
   app.get('/api/submissions/mine', async (request) => {
     const session = requireUser(request);
-    return { submissions: listUserSubmissions(db, session.userId) };
+    return { submissions: await listUserSubmissions(db, session.userId) };
   });
 
   app.get('/api/submissions/:id', async (request) => {
     const session = requireUser(request);
     const { id } = request.params as { id: string };
-    const row = getSubmissionRow(db, id);
+    const row = await getSubmissionRow(db, id);
     if (!row || (row.user_id !== session.userId && session.user.role !== 'admin')) {
       throw new HttpError(404, 'SUBMISSION_NOT_FOUND', 'Usulan tidak ditemukan.');
     }
-    return getSubmissionStatus(db, id, session.user)!;
+    return (await getSubmissionStatus(db, id, session.user))!;
   });
 
   app.post('/api/submissions/:id/cancel', async (request) => {
@@ -458,11 +596,11 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
   });
 
   app.post('/api/admin/logout', async (request, reply) => {
-    const session = requireAdminMutation(request);
-    deleteSession(db, request.cookies[SESSION_COOKIE]);
+    const session = await requireAdminMutation(request);
+    await deleteSession(db, request.cookies[SESSION_COOKIE]);
     reply.clearCookie(SESSION_COOKIE, { path: '/' });
     reply.header('Cache-Control', 'no-store');
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail: session.user.email,
       action: 'auth.logout',
       objectType: 'user',
@@ -478,7 +616,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
 
   void app.register(async (admin) => {
     admin.addHook('preHandler', async (request) => {
-      requireAdmin(request);
+      await requireAdmin(request);
     });
 
     admin.get('/session', async (request): Promise<AuthSessionInfo> => sessionInfo(request.authSession));
@@ -494,12 +632,12 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     });
 
     admin.patch('/submissions/:id', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
       const patch = parseWith(adminSubmissionPatchSchema, request.body);
       const nowIso = new Date(now()).toISOString();
-      const submission = patchSubmission(db, id, patch, nowIso);
-      addAudit(db, {
+      const submission = await patchSubmission(db, id, patch, nowIso);
+      await addAudit(db, {
         actorEmail: session.user.email,
         action: 'submission.edit',
         objectType: 'submission',
@@ -511,7 +649,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     });
 
     admin.post('/submissions/:id/approve', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
       const body = parseWith(adminApproveSchema, request.body ?? {});
       return approveSubmission(
@@ -524,10 +662,10 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     });
 
     admin.post('/submissions/:id/reject', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
       const body = parseWith(adminRejectSchema, request.body);
-      const submission = rejectSubmission(db, id, body.reason, session.user.email, new Date(now()).toISOString());
+      const submission = await rejectSubmission(db, id, body.reason, session.user.email, new Date(now()).toISOString());
       return { submission };
     });
 
@@ -551,21 +689,21 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     });
 
     admin.post('/items', async (request, reply) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const fields = parseWith(adminItemCreateSchema, request.body);
-      const item = createAdminItem(db, fields, session.user.email, new Date(now()).toISOString());
+      const item = await createAdminItem(db, fields, session.user.email, new Date(now()).toISOString());
       return reply.status(201).send({ item });
     });
 
     admin.patch('/items/:id', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
       const itemId = Number(id);
       if (!Number.isInteger(itemId) || itemId <= 0) {
         throw new HttpError(400, 'INVALID_ITEM_ID', 'ID item tidak valid.');
       }
       const patch = parseWith(adminItemPatchSchema, request.body);
-      const item = updateAdminItem(db, itemId, patch, session.user.email, new Date(now()).toISOString());
+      const item = await updateAdminItem(db, itemId, patch, session.user.email, new Date(now()).toISOString());
       return { item };
     });
 
@@ -586,7 +724,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     });
 
     admin.post('/items/import/commit', async (request): Promise<ItemImportResult> => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const body = (request.body ?? {}) as { items?: unknown };
       const items = Array.isArray(request.body) ? request.body : body.items;
       if (!Array.isArray(items)) throw new HttpError(400, 'INVALID_IMPORT_FILE', 'Berkas impor harus berisi array item.');
@@ -596,23 +734,23 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
     admin.get('/users', async () => listUsers(db, now()));
 
     admin.post('/users/:id/block', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
-      const user = setUserBlocked(db, id, true, session.user.email, new Date(now()).toISOString());
+      const user = await setUserBlocked(db, id, true, session.user.email, new Date(now()).toISOString());
       return { user };
     });
 
     admin.post('/users/:id/unblock', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
-      const user = setUserBlocked(db, id, false, session.user.email, new Date(now()).toISOString());
+      const user = await setUserBlocked(db, id, false, session.user.email, new Date(now()).toISOString());
       return { user };
     });
 
     admin.post('/users/:id/revoke-sessions', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
-      const removed = revokeUserSessions(db, id, session.user.email, new Date(now()).toISOString());
+      const removed = await revokeUserSessions(db, id, session.user.email, new Date(now()).toISOString());
       return { removed };
     });
 
@@ -624,41 +762,41 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
       });
     });
 
-    admin.get('/settings', async () => ({ gameSettings: getGameSettings(db) }));
+    admin.get('/settings', async () => ({ gameSettings: await getGameSettings(db) }));
 
     admin.put('/settings', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const patch = parseWith(gameSettingsPatchSchema, request.body);
-      const gameSettings = updateGameSettings(db, patch, session.user.email, new Date(now()).toISOString());
+      const gameSettings = await updateGameSettings(db, patch, session.user.email, new Date(now()).toISOString());
       return { gameSettings };
     });
 
-    admin.get('/announcements', async () => ({ announcements: listAllAnnouncements(db) }));
+    admin.get('/announcements', async () => ({ announcements: await listAllAnnouncements(db) }));
 
     admin.post('/announcements', async (request, reply) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const input = parseWith(announcementInputSchema, request.body);
-      const announcement = createAnnouncement(db, input, session.user.email, new Date(now()).toISOString());
+      const announcement = await createAnnouncement(db, input, session.user.email, new Date(now()).toISOString());
       return reply.status(201).send({ announcement });
     });
 
     admin.patch('/announcements/:id', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
       const input = parseWith(announcementInputSchema.partial(), request.body);
-      const announcement = patchAnnouncement(db, id, input, session.user.email, new Date(now()).toISOString());
+      const announcement = await patchAnnouncement(db, id, input, session.user.email, new Date(now()).toISOString());
       return { announcement };
     });
 
     admin.delete('/announcements/:id', async (request) => {
-      const session = requireAdminMutation(request);
+      const session = await requireAdminMutation(request);
       const { id } = request.params as { id: string };
-      deleteAnnouncement(db, id, session.user.email, new Date(now()).toISOString());
+      await deleteAnnouncement(db, id, session.user.email, new Date(now()).toISOString());
       return { ok: true };
     });
 
     admin.get('/backup', async (_request, reply) => {
-      const backup = buildAdminBackup(db, now());
+      const backup = await buildAdminBackup(db, now());
       const stamp = backup.exportedAt.slice(0, 10);
       reply
         .header('Content-Type', 'application/json; charset=utf-8')
@@ -749,7 +887,7 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
   }
 
   app.addHook('onClose', async () => {
-    db.close();
+    await db.close();
   });
 
   return { app, db, config };

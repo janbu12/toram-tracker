@@ -3,6 +3,47 @@ import { describe, expect, it } from 'vitest';
 import { REPO_ROOT, loadConfig } from '../src/config.js';
 
 describe('server configuration', () => {
+  it('uses SQLite by default, even when a production DATABASE_URL exists locally', () => {
+    const config = loadConfig({
+      NODE_ENV: 'development',
+      DATABASE_URL: 'postgresql://production.invalid/neondb',
+    });
+
+    expect(config.databaseDriver).toBe('sqlite');
+    expect(config.databaseUrl).toBeNull();
+  });
+
+  it('refuses SQLite on Vercel where function storage is ephemeral', () => {
+    expect(() => loadConfig({ VERCEL_ENV: 'preview' })).toThrow(
+      'Vercel deployments require DATABASE_DRIVER=postgres',
+    );
+  });
+
+  it('selects separate Neon URLs for development and production', () => {
+    const development = loadConfig({
+      DATABASE_DRIVER: 'postgres',
+      NODE_ENV: 'production',
+      DATABASE_URL: 'postgresql://production.invalid/neondb',
+      DATABASE_URL_DEVELOPMENT: 'postgresql://development.invalid/neondb',
+    });
+    const preview = loadConfig({
+      DATABASE_DRIVER: 'postgres',
+      VERCEL_ENV: 'preview',
+      DATABASE_URL: 'postgresql://production.invalid/neondb',
+      DATABASE_URL_DEVELOPMENT: 'postgresql://development.invalid/neondb',
+    });
+    const production = loadConfig({
+      DATABASE_DRIVER: 'postgres',
+      VERCEL_ENV: 'production',
+      DATABASE_URL: 'postgresql://production.invalid/neondb',
+      DATABASE_URL_DEVELOPMENT: 'postgresql://development.invalid/neondb',
+    });
+
+    expect(development.databaseUrl).toBe('postgresql://development.invalid/neondb');
+    expect(preview.databaseUrl).toBe('postgresql://development.invalid/neondb');
+    expect(production.databaseUrl).toBe('postgresql://production.invalid/neondb');
+  });
+
   it('resolves relative env paths from the repository root', () => {
     const config = loadConfig({
       DATA_DIR: 'apps/server/data',

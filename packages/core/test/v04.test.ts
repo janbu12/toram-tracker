@@ -252,6 +252,25 @@ describe('konstanta & kontrak v0.4', () => {
     expect(submissionCreateSchema.safeParse({ kind: 'baru', name: 'Item Baru', type: 'Material', captcha: 'x' }).success).toBe(true);
   });
 
+  it('submissionCreateSchema menerima object key R2 dan menolak pengiriman bukti ganda', () => {
+    const r2Proof = submissionCreateSchema.safeParse({
+      kind: 'baru',
+      name: 'Item Baru',
+      type: 'Material',
+      proofImageKey: 'user-123/submission-proof/uuid-bukti.png',
+    });
+    expect(r2Proof.success).toBe(true);
+    expect(
+      submissionCreateSchema.safeParse({
+        kind: 'baru',
+        name: 'Item Baru',
+        type: 'Material',
+        proofImage: 'data:image/png;base64,AAAA',
+        proofImageKey: 'user-123/submission-proof/uuid-bukti.png',
+      }).success,
+    ).toBe(false);
+  });
+
   it('schema admin: patch item boleh mengubah active; approve mendukung fields & force', () => {
     expect(adminItemPatchSchema.safeParse({ active: false }).success).toBe(true);
     expect(adminItemPatchSchema.safeParse({}).success).toBe(false);

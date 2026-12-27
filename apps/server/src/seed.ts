@@ -3,7 +3,7 @@ import path from 'node:path';
 import { LEGACY_ITEM_ID_REMAP, normalizeSeedItems } from '@toram/core';
 import type { CatalogItem, ItemImportPreview, ItemSource, LocalItem, SeedItem } from '@toram/core';
 import { getMeta, getMetaInt, setMeta, setMetaInt, withTransaction } from './db.js';
-import type { Db } from './db.js';
+import type { Db, DbValue } from './db.js';
 
 export interface ItemRow {
   id: number;
@@ -23,6 +23,23 @@ export interface ItemRow {
   version: number;
   created_at: string;
   updated_at: string;
+}
+
+async function insertMany(
+  db: Db,
+  table: string,
+  columns: string[],
+  rows: DbValue[][],
+  onConflict = '',
+): Promise<void> {
+  const chunkSize = 100;
+  for (let offset = 0; offset < rows.length; offset += chunkSize) {
+    const chunk = rows.slice(offset, offset + chunkSize);
+    const values = chunk
+        .map(() => `(${columns.map(() => '?').join(', ')})`)
+      .join(', ');
+    await db.prepare(`INSERT INTO ${table} (${columns.join(', ')}) VALUES ${values} ${onConflict}`).run(...chunk.flat());
+  }
 }
 
 export function safeParseSources(raw: string): ItemSource[] {
@@ -70,25 +87,31 @@ export function rowToLocalItem(row: ItemRow): LocalItem {
   };
 }
 
-export function getItemRow(db: Db, id: number): ItemRow | undefined {
-  return db.prepare('SELECT * FROM items WHERE id = ?').get(id) as unknown as ItemRow | undefined;
+export async function getItemRow(db: Db, id: number): Promise<ItemRow | undefined> {
+  return (await db.prepare('SELECT * FROM items WHERE id = ?').get(id)) as unknown as ItemRow | undefined;
 }
 
-export function getCatalogVersion(db: Db): number {
-  return getMetaInt(db, 'catalog_version', 0);
+export async function getCatalogVersion(db: Db): Promise<number> {
+  return await getMetaInt(db, 'catalog_version', 0);
 }
 
 /** Hitung versi katalog berikutnya (dipakai di dalam transaksi). */
-export function bumpCatalogVersion(db: Db): number {
-  const next = getCatalogVersion(db) + 1;
-  setMetaInt(db, 'catalog_version', next);
-  return next;
+export async function bumpCatalogVersion(db: Db): Promise<number> {
+  const row = await db
+    .prepare(
+      `INSERT INTO meta AS current_value (key, value) VALUES ('catalog_version', '1')
+       ON CONFLICT(key) DO UPDATE SET value = CAST(CAST(current_value.value AS INTEGER) + 1 AS TEXT)
+       RETURNING CAST(value AS INTEGER) AS version`,
+    )
+    .get<{ version: number }>();
+  if (!row) throw new Error('Failed to allocate the next catalog version.');
+  return row.version;
 }
 
-export function countItems(db: Db): { total: number; seed: number; community: number } {
-  const rows = db
+export async function countItems(db: Db): Promise<{ total: number; seed: number; community: number }> {
+  const rows = (await db
     .prepare('SELECT origin, COUNT(*) AS c FROM items GROUP BY origin')
-    .all() as unknown as Array<{ origin: string; c: number }>;
+    .all()) as unknown as Array<{ origin: string; c: number }>;
   const total = rows.reduce((sum, r) => sum + r.c, 0);
   const community = (rows.find((r) => r.origin === 'community')?.c ?? 0) + (rows.find((r) => r.origin === 'admin')?.c ?? 0);
   const seed = rows.find((r) => r.origin === 'seed')?.c ?? 0;
@@ -156,8 +179,8 @@ function buildPlan(existingRows: readonly ItemRow[], rawItems: unknown): ImportP
 }
 
 /** Pratinjau impor tanpa mengubah database. */
-export function previewSeedImport(db: Db, rawItems: unknown): ItemImportPreview {
-  const rows = db.prepare('SELECT * FROM items').all() as unknown as ItemRow[];
+export async function previewSeedImport(db: Db, rawItems: unknown): Promise<ItemImportPreview> {
+  const rows = (await db.prepare('SELECT * FROM items').all()) as unknown as ItemRow[];
   const plan = buildPlan(rows, rawItems);
   const importedIds = new Set(plan.normalized.map((i) => i.id));
   const missing = rows.filter((r) => r.origin === 'seed' && !importedIds.has(r.id)).length;
@@ -189,27 +212,23 @@ export interface SeedImportOptions {
  *   tidak ditimpa.
  * - Item yang berubah mendapat versi katalog baru.
  */
-export function importSeedItems(
+export async function importSeedItems(
   db: Db,
   rawItems: unknown,
   nowIso: string,
   options: SeedImportOptions = {},
-): { total: number; inserted: number; updated: number; skipped: number; invalid: number; version: number } {
-  return withTransaction(db, () => {
-    const rows = db.prepare('SELECT * FROM items').all() as unknown as ItemRow[];
+): Promise<{ total: number; inserted: number; updated: number; skipped: number; invalid: number; version: number }> {
+  return withTransaction(db, async () => {
+    const rows = (await db.prepare('SELECT * FROM items').all()) as unknown as ItemRow[];
     const plan = buildPlan(rows, rawItems);
-    const currentVersion = getMetaInt(db, 'catalog_version', 0);
+    const currentVersion = await getMetaInt(db, 'catalog_version', 0);
     let counter = currentVersion;
     const wasEmpty = rows.length === 0;
 
-    const insertStmt = db.prepare(
-      `INSERT INTO items (id, nexus_id, name, name_id, type, process_material, process_point, sell_price, stack_size, sources, origin, submission_id, edited_by_admin, active, version, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'seed', NULL, 0, 1, ?, ?, ?)`,
-    );
-
+    const insertRows: DbValue[][] = [];
     for (const item of plan.inserts) {
       if (!wasEmpty) counter += 1;
-      insertStmt.run(
+      insertRows.push([
         item.id,
         item.nexusId ?? null,
         item.name,
@@ -220,11 +239,39 @@ export function importSeedItems(
         item.sellPrice,
         item.stackSize,
         JSON.stringify(item.sources),
+        'seed',
+        null,
+        0,
+        1,
         wasEmpty ? 1 : Math.max(counter, 1),
         nowIso,
         nowIso,
-      );
+      ]);
     }
+    await insertMany(
+      db,
+      'items',
+      [
+        'id',
+        'nexus_id',
+        'name',
+        'name_id',
+        'type',
+        'process_material',
+        'process_point',
+        'sell_price',
+        'stack_size',
+        'sources',
+        'origin',
+        'submission_id',
+        'edited_by_admin',
+        'active',
+        'version',
+        'created_at',
+        'updated_at',
+      ],
+      insertRows,
+    );
     if (wasEmpty) counter = Math.max(1, currentVersion);
 
     const updateStmt = db.prepare(
@@ -235,7 +282,7 @@ export function importSeedItems(
     for (const update of plan.updates) {
       counter += 1;
       const item = update.item;
-      updateStmt.run(
+      await updateStmt.run(
         item.nexusId ?? null,
         item.name,
         item.nameId ?? null,
@@ -258,13 +305,13 @@ export function importSeedItems(
         const legacyId = Number(id);
         const replacement = LEGACY_ITEM_ID_REMAP[legacyId]!;
         if (!keepIds.has(legacyId) && keepIds.has(replacement)) {
-          db.prepare("DELETE FROM items WHERE id = ? AND origin = 'seed' AND edited_by_admin = 0").run(legacyId);
+          await db.prepare("DELETE FROM items WHERE id = ? AND origin = 'seed' AND edited_by_admin = 0").run(legacyId);
         }
       }
     }
 
-    if (counter !== currentVersion) setMetaInt(db, 'catalog_version', counter);
-    setMeta(db, 'seeded_at', nowIso);
+    if (counter !== currentVersion) await setMetaInt(db, 'catalog_version', counter);
+    await setMeta(db, 'seeded_at', nowIso);
     return {
       total: plan.normalized.length,
       inserted: plan.inserts.length,
@@ -299,7 +346,7 @@ function str(value: unknown): string | null {
  * yang masih kosong kecuali `force` true. Tabel ini disimpan untuk fitur
  * berikutnya (belum ada halaman pemain sendiri).
  */
-export function importGameData(db: Db, gameDataDir: string, force = false): void {
+export async function importGameData(db: Db, gameDataDir: string, force = false): Promise<void> {
   const monsters = readJsonArray(path.join(gameDataDir, 'toram-monsters.json'));
   const maps = readJsonArray(path.join(gameDataDir, 'toram-maps.json'));
   const details = readJsonArray(path.join(gameDataDir, 'toram-item-details.json'));
@@ -314,70 +361,89 @@ export function importGameData(db: Db, gameDataDir: string, force = false): void
     }
   }
 
-  withTransaction(db, () => {
-    const count = (table: string): number =>
-      (db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as unknown as { c: number }).c;
+  await withTransaction(db, async () => {
+    const count = async (table: string): Promise<number> =>
+      ((await db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get()) as unknown as { c: number }).c;
 
-    if (monsters && (force || count('game_monsters') === 0)) {
-      const stmt = db.prepare(
-        'INSERT INTO game_monsters (id, name_en, name_id) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name_en = excluded.name_en, name_id = excluded.name_id',
-      );
+    if (monsters && (force || (await count('game_monsters')) === 0)) {
+      const rows: DbValue[][] = [];
       for (const raw of monsters) {
         if (!raw || typeof raw !== 'object') continue;
         const m = raw as Record<string, unknown>;
         if (typeof m.id !== 'number') continue;
-        stmt.run(m.id, str(m.nameEn), str(m.nameId));
+        rows.push([m.id, str(m.nameEn), str(m.nameId)]);
       }
-    }
-    if (maps && (force || count('game_maps') === 0)) {
-      const stmt = db.prepare(
-        'INSERT INTO game_maps (id, name_en, name_id) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET name_en = excluded.name_en, name_id = excluded.name_id',
+      await insertMany(
+        db,
+        'game_monsters',
+        ['id', 'name_en', 'name_id'],
+        rows,
+        'ON CONFLICT(id) DO UPDATE SET name_en = excluded.name_en, name_id = excluded.name_id',
       );
+    }
+    if (maps && (force || (await count('game_maps')) === 0)) {
+      const rows: DbValue[][] = [];
       for (const raw of maps) {
         if (!raw || typeof raw !== 'object') continue;
         const m = raw as Record<string, unknown>;
         if (typeof m.id !== 'number') continue;
-        stmt.run(m.id, str(m.nameEn), str(m.nameId));
+        rows.push([m.id, str(m.nameEn), str(m.nameId)]);
       }
-    }
-    if (details && (force || count('game_item_details') === 0)) {
-      const stmt = db.prepare(
-        'INSERT INTO game_item_details (nexus_id, data) VALUES (?, ?) ON CONFLICT(nexus_id) DO UPDATE SET data = excluded.data',
+      await insertMany(
+        db,
+        'game_maps',
+        ['id', 'name_en', 'name_id'],
+        rows,
+        'ON CONFLICT(id) DO UPDATE SET name_en = excluded.name_en, name_id = excluded.name_id',
       );
+    }
+    if (details && (force || (await count('game_item_details')) === 0)) {
+      const rows: DbValue[][] = [];
       for (const raw of details) {
         if (!raw || typeof raw !== 'object') continue;
         const d = raw as Record<string, unknown>;
         if (typeof d.nexusId !== 'number') continue;
-        stmt.run(d.nexusId, JSON.stringify(d));
+        rows.push([d.nexusId, JSON.stringify(d)]);
       }
-    }
-    if (reference && (force || count('game_reference') === 0)) {
-      const stmt = db.prepare(
-        'INSERT INTO game_reference (key, data) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET data = excluded.data',
+      await insertMany(
+        db,
+        'game_item_details',
+        ['nexus_id', 'data'],
+        rows,
+        'ON CONFLICT(nexus_id) DO UPDATE SET data = excluded.data',
       );
-      for (const [key, value] of Object.entries(reference)) stmt.run(key, JSON.stringify(value));
+    }
+    if (reference && (force || (await count('game_reference')) === 0)) {
+      const rows: DbValue[][] = Object.entries(reference).map(([key, value]) => [key, JSON.stringify(value)]);
+      await insertMany(
+        db,
+        'game_reference',
+        ['key', 'data'],
+        rows,
+        'ON CONFLICT(key) DO UPDATE SET data = excluded.data',
+      );
     }
   });
 }
 
-export function getGameDataCounts(db: Db): { monsters: number; maps: number; details: number; referenceKeys: number } {
-  const count = (table: string): number =>
-    (db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as unknown as { c: number }).c;
+export async function getGameDataCounts(db: Db): Promise<{ monsters: number; maps: number; details: number; referenceKeys: number }> {
+  const count = async (table: string): Promise<number> =>
+    ((await db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get()) as unknown as { c: number }).c;
   return {
-    monsters: count('game_monsters'),
-    maps: count('game_maps'),
-    details: count('game_item_details'),
-    referenceKeys: count('game_reference'),
+    monsters: await count('game_monsters'),
+    maps: await count('game_maps'),
+    details: await count('game_item_details'),
+    referenceKeys: await count('game_reference'),
   };
 }
 
 /** Ambil deskripsi dua bahasa untuk sebuah item (berdasarkan nexusId). */
-export function getItemDescription(
+export async function getItemDescription(
   db: Db,
   nexusId: number | null,
-): { descriptionEn: string | null; descriptionId: string | null } {
+): Promise<{ descriptionEn: string | null; descriptionId: string | null }> {
   if (nexusId === null) return { descriptionEn: null, descriptionId: null };
-  const row = db.prepare('SELECT data FROM game_item_details WHERE nexus_id = ?').get(nexusId) as
+  const row = (await db.prepare('SELECT data FROM game_item_details WHERE nexus_id = ?').get(nexusId)) as
     | { data: string }
     | undefined;
   if (!row) return { descriptionEn: null, descriptionId: null };

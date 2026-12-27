@@ -71,12 +71,12 @@ export function parseProposed(raw: string): ProposedItemFields {
   };
 }
 
-export function rowToSubmission(db: Db, row: SubmissionRow): ItemSubmission {
+export async function rowToSubmission(db: Db, row: SubmissionRow): Promise<ItemSubmission> {
   const proposed = parseProposed(row.proposed);
   const baseSnapshot = parseJson<ProposedItemFields | null>(row.base_snapshot, null);
   let stale = false;
   if (row.kind === 'perubahan' && row.status === 'menunggu' && row.item_id !== null) {
-    const item = getItemRow(db, row.item_id);
+    const item = await getItemRow(db, row.item_id);
     stale = !item || item.version !== (row.base_item_version ?? -1);
   }
   return {
@@ -103,15 +103,15 @@ export function rowToSubmission(db: Db, row: SubmissionRow): ItemSubmission {
   };
 }
 
-export function getSubmissionRow(db: Db, id: string): SubmissionRow | undefined {
-  return db.prepare('SELECT * FROM item_submissions WHERE id = ?').get(id) as unknown as SubmissionRow | undefined;
+export async function getSubmissionRow(db: Db, id: string): Promise<SubmissionRow | undefined> {
+  return (await db.prepare('SELECT * FROM item_submissions WHERE id = ?').get(id)) as unknown as SubmissionRow | undefined;
 }
 
-export function listUserSubmissions(db: Db, userId: string): ItemSubmission[] {
-  const rows = db
+export async function listUserSubmissions(db: Db, userId: string): Promise<ItemSubmission[]> {
+  const rows = (await db
     .prepare('SELECT * FROM item_submissions WHERE user_id = ? ORDER BY created_at DESC')
-    .all(userId) as unknown as SubmissionRow[];
-  return rows.map((row) => rowToSubmission(db, row));
+    .all(userId)) as unknown as SubmissionRow[];
+  return Promise.all(rows.map((row) => rowToSubmission(db, row)));
 }
 
 /* ------------------------------------------------------------------ */
@@ -132,6 +132,7 @@ export interface CreateSubmissionInput {
   note: string | null;
   proofUrl?: string | null;
   proofImage?: string | null;
+  proofImageKey?: string | null;
   user: User;
   uploadDir: string;
   proofMaxBytes: number;
@@ -147,13 +148,13 @@ function normalizeNameKey(value: string): string {
   return value.trim().toLocaleLowerCase('id-ID').replace(/\s+/g, ' ');
 }
 
-export function createSubmission(db: Db, input: CreateSubmissionInput): SubmissionCreatedResponse {
+export async function createSubmission(db: Db, input: CreateSubmissionInput): Promise<SubmissionCreatedResponse> {
   const nowIso = new Date(input.now).toISOString();
 
   const usedToday = (
-    db
+    (await db
       .prepare('SELECT COUNT(*) AS c FROM item_submissions WHERE user_id = ? AND created_at >= ?')
-      .get(input.user.id, wibDayStartIso(input.now)) as unknown as { c: number }
+      .get(input.user.id, wibDayStartIso(input.now))) as unknown as { c: number }
   ).c;
   if (usedToday >= input.submissionLimitPerDay) {
     throw new HttpError(
@@ -180,13 +181,13 @@ export function createSubmission(db: Db, input: CreateSubmissionInput): Submissi
     if (typeof input.itemId !== 'number' || input.itemId <= 0) {
       throw new HttpError(400, 'ITEM_REQUIRED', 'Pilih item yang ingin diusulkan perubahannya.');
     }
-    itemRow = getItemRow(db, input.itemId);
+    itemRow = await getItemRow(db, input.itemId);
     if (!itemRow) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Item yang ingin diubah tidak ditemukan.');
   }
 
   // Peringatan: nama mirip, usulan ganda yang masih menunggu, atau tidak ada perubahan.
   const warnings: string[] = [];
-  const allItems = db.prepare('SELECT * FROM items WHERE active = 1').all() as unknown as ItemRow[];
+  const allItems = (await db.prepare('SELECT * FROM items WHERE active = 1').all()) as unknown as ItemRow[];
   const similar = findSimilarItems(
     allItems.map((row) => ({ ...rowToCatalogItem(row), active: true })),
     proposed.name,
@@ -218,16 +219,16 @@ export function createSubmission(db: Db, input: CreateSubmissionInput): Submissi
     if (JSON.stringify(current) === JSON.stringify(proposed)) {
       warnings.push('Kamu belum mengubah nilai apa pun dari item ini.');
     }
-    const pendingSame = db
+    const pendingSame = (await db
       .prepare("SELECT id FROM item_submissions WHERE kind = 'perubahan' AND item_id = ? AND status = 'menunggu' AND user_id != ? LIMIT 1")
-      .get(input.itemId ?? null, input.user.id) as { id: string } | undefined;
+      .get(input.itemId ?? null, input.user.id)) as { id: string } | undefined;
     if (pendingSame) {
       warnings.push('Sudah ada usulan perubahan lain untuk item ini yang masih menunggu review admin.');
     }
   } else if (input.kind === 'baru') {
-    const pendingRows = db
+    const pendingRows = (await db
       .prepare("SELECT proposed FROM item_submissions WHERE kind = 'baru' AND status = 'menunggu'")
-      .all() as unknown as Array<{ proposed: string }>;
+      .all()) as unknown as Array<{ proposed: string }>;
     const keys = new Set([normalizeNameKey(proposed.name)]);
     if (proposed.nameId) keys.add(normalizeNameKey(proposed.nameId));
     const duplicatePending = pendingRows.some((row) => {
@@ -243,15 +244,17 @@ export function createSubmission(db: Db, input: CreateSubmissionInput): Submissi
   }
 
   let proofImagePath: string | null = null;
-  if (input.proofImage) {
+  if (input.proofImageKey) {
+    proofImagePath = input.proofImageKey;
+  } else if (input.proofImage) {
     const stored = saveProofImage(input.uploadDir, input.proofImage, input.proofMaxBytes);
     proofImagePath = stored.fileName;
   }
 
   const id = randomUUID();
   try {
-    withTransaction(db, () => {
-      db.prepare(
+    await withTransaction(db, async () => {
+      await db.prepare(
         `INSERT INTO item_submissions
           (id, user_id, created_at, updated_at, kind, item_id, base_item_version, item_name_snapshot, base_snapshot, proposed, note, proof_url, proof_image_path, proposer_name, proposer_email, status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'menunggu')`,
@@ -272,7 +275,7 @@ export function createSubmission(db: Db, input: CreateSubmissionInput): Submissi
         input.user.name,
         input.user.email,
       );
-      addAudit(db, {
+      await addAudit(db, {
         actorEmail: input.user.email,
         action: 'submission.create',
         objectType: 'submission',
@@ -288,17 +291,17 @@ export function createSubmission(db: Db, input: CreateSubmissionInput): Submissi
   return { id, status: 'menunggu', createdAt: nowIso, warnings };
 }
 
-export function cancelSubmission(db: Db, id: string, user: User, nowIso: string): SubmissionStatusResponse {
-  const row = getSubmissionRow(db, id);
+export async function cancelSubmission(db: Db, id: string, user: User, nowIso: string): Promise<SubmissionStatusResponse> {
+  const row = await getSubmissionRow(db, id);
   if (!row || row.user_id !== user.id) {
     throw new HttpError(404, 'SUBMISSION_NOT_FOUND', 'Usulan tidak ditemukan.');
   }
   if (row.status !== 'menunggu') {
     throw new HttpError(409, 'SUBMISSION_NOT_PENDING', 'Hanya usulan yang masih menunggu yang bisa dibatalkan.');
   }
-  withTransaction(db, () => {
-    db.prepare("UPDATE item_submissions SET status = 'dibatalkan', updated_at = ? WHERE id = ?").run(nowIso, id);
-    addAudit(db, {
+  await withTransaction(db, async () => {
+    await db.prepare("UPDATE item_submissions SET status = 'dibatalkan', updated_at = ? WHERE id = ?").run(nowIso, id);
+    await addAudit(db, {
       actorEmail: user.email,
       action: 'submission.cancel',
       objectType: 'submission',
@@ -306,11 +309,11 @@ export function cancelSubmission(db: Db, id: string, user: User, nowIso: string)
       at: nowIso,
     });
   });
-  return getSubmissionStatus(db, id, user)!;
+  return (await getSubmissionStatus(db, id, user))!;
 }
 
-export function getSubmissionStatus(db: Db, id: string, user: User): SubmissionStatusResponse | null {
-  const row = getSubmissionRow(db, id);
+export async function getSubmissionStatus(db: Db, id: string, user: User): Promise<SubmissionStatusResponse | null> {
+  const row = await getSubmissionRow(db, id);
   if (!row) return null;
   if (row.user_id !== user.id && user.role !== 'admin') { /* caller decides */ }
   return {
@@ -328,24 +331,24 @@ export function getSubmissionStatus(db: Db, id: string, user: User): SubmissionS
 /* Admin                                                               */
 /* ------------------------------------------------------------------ */
 
-export function listSubmissions(db: Db, status: SubmissionStatus | 'semua'): AdminSubmissionsResponse {
+export async function listSubmissions(db: Db, status: SubmissionStatus | 'semua'): Promise<AdminSubmissionsResponse> {
   const counts: Record<SubmissionStatus, number> = { menunggu: 0, disetujui: 0, ditolak: 0, dibatalkan: 0 };
-  const countRows = db
+  const countRows = (await db
     .prepare('SELECT status, COUNT(*) AS c FROM item_submissions GROUP BY status')
-    .all() as unknown as Array<{ status: SubmissionStatus; c: number }>;
+    .all()) as unknown as Array<{ status: SubmissionStatus; c: number }>;
   for (const row of countRows) {
     if (row.status in counts) counts[row.status] = row.c;
   }
-  const rows = (
+  const rows = (await (
     status === 'semua'
       ? db.prepare('SELECT * FROM item_submissions ORDER BY created_at DESC').all()
       : db.prepare('SELECT * FROM item_submissions WHERE status = ? ORDER BY created_at DESC').all(status)
-  ) as unknown as SubmissionRow[];
-  return { submissions: rows.map((row) => rowToSubmission(db, row)), counts };
+  )) as unknown as SubmissionRow[];
+  return { submissions: await Promise.all(rows.map((row) => rowToSubmission(db, row))), counts };
 }
 
-function requirePending(db: Db, id: string): SubmissionRow {
-  const row = getSubmissionRow(db, id);
+async function requirePending(db: Db, id: string): Promise<SubmissionRow> {
+  const row = await getSubmissionRow(db, id);
   if (!row) throw new HttpError(404, 'SUBMISSION_NOT_FOUND', 'Usulan tidak ditemukan.');
   if (row.status !== 'menunggu') {
     throw new HttpError(409, 'SUBMISSION_ALREADY_REVIEWED', 'Usulan ini sudah direview sebelumnya.');
@@ -367,21 +370,21 @@ function mergeFields(base: ProposedItemFields, patch: Partial<ProposedItemFields
   };
 }
 
-export function patchSubmission(
+export async function patchSubmission(
   db: Db,
   id: string,
   patch: Partial<ProposedItemFields>,
   nowIso: string,
-): ItemSubmission {
-  return withTransaction(db, () => {
-    const row = requirePending(db, id);
+): Promise<ItemSubmission> {
+  return withTransaction(db, async () => {
+    const row = await requirePending(db, id);
     const next = mergeFields(parseProposed(row.proposed), patch);
-    db.prepare('UPDATE item_submissions SET proposed = ?, updated_at = ? WHERE id = ?').run(
+    await db.prepare('UPDATE item_submissions SET proposed = ?, updated_at = ? WHERE id = ?').run(
       JSON.stringify(next),
       nowIso,
       id,
     );
-    return rowToSubmission(db, getSubmissionRow(db, id)!);
+    return rowToSubmission(db, (await getSubmissionRow(db, id))!);
   });
 }
 
@@ -389,15 +392,15 @@ export function patchSubmission(
  * Setujui usulan. Untuk usulan perubahan, item yang sudah berubah sejak usulan
  * dibuat ditolak dengan 409 STALE_ITEM kecuali admin mengirim `force: true`.
  */
-export function approveSubmission(
+export async function approveSubmission(
   db: Db,
   id: string,
   options: { fields?: Partial<ProposedItemFields>; force?: boolean },
   reviewerEmail: string,
   nowIso: string,
-): { submission: ItemSubmission; item: CatalogItem } {
-  return withTransaction(db, () => {
-    const row = requirePending(db, id);
+): Promise<{ submission: ItemSubmission; item: CatalogItem }> {
+  return withTransaction(db, async () => {
+    const row = await requirePending(db, id);
     const proposed = mergeFields(parseProposed(row.proposed), options.fields);
 
     let item: CatalogItem;
@@ -405,7 +408,7 @@ export function approveSubmission(
 
     if (row.kind === 'perubahan') {
       if (row.item_id === null) throw new HttpError(409, 'ITEM_MISSING', 'Item yang diusulkan sudah tidak ada.');
-      const current = getItemRow(db, row.item_id);
+      const current = await getItemRow(db, row.item_id);
       if (!current) throw new HttpError(409, 'ITEM_MISSING', 'Item yang diusulkan sudah tidak ada.');
       if (current.version !== (row.base_item_version ?? -1) && !options.force) {
         throw new HttpError(
@@ -422,8 +425,8 @@ export function approveSubmission(
         );
       }
       const before = rowToFields(current);
-      const version = bumpCatalogVersion(db);
-      db.prepare(
+      const version = await bumpCatalogVersion(db);
+      await db.prepare(
         `UPDATE items
          SET name = ?, name_id = ?, type = ?, process_material = ?, process_point = ?, sell_price = ?, stack_size = ?, sources = ?,
              edited_by_admin = 1, version = ?, updated_at = ?
@@ -441,13 +444,13 @@ export function approveSubmission(
         nowIso,
         current.id,
       );
-      recordItemHistory(db, current.id, reviewerEmail, 'submission_approved', before, proposed, nowIso);
-      item = rowToCatalogItem(getItemRow(db, current.id)!);
+      await recordItemHistory(db, current.id, reviewerEmail, 'submission_approved', before, proposed, nowIso);
+      item = rowToCatalogItem((await getItemRow(db, current.id))!);
       resultingItemId = current.id;
     } else {
-      const newId = nextCommunityItemId(db);
-      const version = bumpCatalogVersion(db);
-      db.prepare(
+      const newId = await nextCommunityItemId(db);
+      const version = await bumpCatalogVersion(db);
+      await db.prepare(
         `INSERT INTO items (id, nexus_id, name, name_id, type, process_material, process_point, sell_price, stack_size, sources, origin, submission_id, edited_by_admin, active, version, created_at, updated_at)
          VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'community', ?, 0, 1, ?, ?, ?)`,
       ).run(
@@ -465,17 +468,17 @@ export function approveSubmission(
         nowIso,
         nowIso,
       );
-      recordItemHistory(db, newId, reviewerEmail, 'submission_approved', null, proposed, nowIso);
-      item = rowToCatalogItem(getItemRow(db, newId)!);
+      await recordItemHistory(db, newId, reviewerEmail, 'submission_approved', null, proposed, nowIso);
+      item = rowToCatalogItem((await getItemRow(db, newId))!);
       resultingItemId = newId;
     }
 
-    db.prepare(
+    await db.prepare(
       `UPDATE item_submissions
        SET proposed = ?, status = 'disetujui', rejection_reason = NULL, reviewed_at = ?, reviewed_by = ?, resulting_item_id = ?, updated_at = ?
        WHERE id = ?`,
     ).run(JSON.stringify(proposed), nowIso, reviewerEmail, resultingItemId, nowIso, id);
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail: reviewerEmail,
       action: 'submission.approve',
       objectType: 'submission',
@@ -485,17 +488,17 @@ export function approveSubmission(
       at: nowIso,
     });
 
-    return { submission: rowToSubmission(db, getSubmissionRow(db, id)!), item };
+    return { submission: await rowToSubmission(db, (await getSubmissionRow(db, id))!), item };
   });
 }
 
-export function rejectSubmission(db: Db, id: string, reason: string, reviewerEmail: string, nowIso: string): ItemSubmission {
-  return withTransaction(db, () => {
-    requirePending(db, id);
-    db.prepare(
+export async function rejectSubmission(db: Db, id: string, reason: string, reviewerEmail: string, nowIso: string): Promise<ItemSubmission> {
+  return withTransaction(db, async () => {
+    await requirePending(db, id);
+    await db.prepare(
       `UPDATE item_submissions SET status = 'ditolak', rejection_reason = ?, reviewed_at = ?, reviewed_by = ?, updated_at = ? WHERE id = ?`,
     ).run(reason, nowIso, reviewerEmail, nowIso, id);
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail: reviewerEmail,
       action: 'submission.reject',
       objectType: 'submission',
@@ -503,6 +506,6 @@ export function rejectSubmission(db: Db, id: string, reason: string, reviewerEma
       detail: reason,
       at: nowIso,
     });
-    return rowToSubmission(db, getSubmissionRow(db, id)!);
+    return rowToSubmission(db, (await getSubmissionRow(db, id))!);
   });
 }

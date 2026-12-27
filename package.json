@@ -20,6 +20,7 @@
     "test:e2e": "npm run test:e2e -w @toram/web",
     "seed:web": "node scripts/build-web-seed.mjs",
     "seed:import": "npm run seed:import -w @toram/server --",
+    "sqlite:import": "npm run sqlite:import -w @toram/server --",
     "admin:create": "npm run admin:create -w @toram/server --"
   },
   "devDependencies": {
@@ -30,5 +31,9 @@
   },
   "engines": {
     "node": ">=24.0.0"
+  },
+  "dependencies": {
+    "@neon/config": "^1.20.0",
+    "@neon/env": "^2.2.1"
   }
 }

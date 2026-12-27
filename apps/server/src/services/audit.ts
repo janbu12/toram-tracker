@@ -22,8 +22,8 @@ function serialize(value: unknown): string | null {
   }
 }
 
-export function addAudit(db: Db, input: AuditInput): void {
-  db.prepare(
+export async function addAudit(db: Db, input: AuditInput): Promise<void> {
+  await db.prepare(
     `INSERT INTO audit_log (at, actor_email, action, object_type, object_id, old_value, new_value, detail)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
@@ -64,12 +64,15 @@ export function rowToAudit(row: AuditRow): AuditLogEntry {
   };
 }
 
-export function listAuditLogs(db: Db, options: { limit?: number; offset?: number } = {}): AdminAuditResponse {
+export async function listAuditLogs(
+  db: Db,
+  options: { limit?: number; offset?: number } = {},
+): Promise<AdminAuditResponse> {
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 100), 1), 500);
   const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
-  const total = (db.prepare('SELECT COUNT(*) AS c FROM audit_log').get() as unknown as { c: number }).c;
-  const rows = db
+  const total = ((await db.prepare('SELECT COUNT(*) AS c FROM audit_log').get()) as unknown as { c: number }).c;
+  const rows = (await db
     .prepare('SELECT * FROM audit_log ORDER BY id DESC LIMIT ? OFFSET ?')
-    .all(limit, offset) as unknown as AuditRow[];
+    .all(limit, offset)) as unknown as AuditRow[];
   return { logs: rows.map(rowToAudit), total };
 }

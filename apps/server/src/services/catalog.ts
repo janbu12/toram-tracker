@@ -10,7 +10,7 @@ import type {
 } from '@toram/core';
 import { HttpError } from '../errors.js';
 import type { Db } from '../db.js';
-import { getMetaInt, setMetaInt, withTransaction } from '../db.js';
+import { withTransaction } from '../db.js';
 import { bumpCatalogVersion, getCatalogVersion, getItemRow, rowToCatalogItem, rowToLocalItem } from '../seed.js';
 import type { ItemRow } from '../seed.js';
 import { addAudit } from './audit.js';
@@ -32,12 +32,12 @@ export function rowToFields(row: ItemRow): ProposedItemFields {
 }
 
 /** Item katalog yang berubah setelah versi `since`. Hanya seed + komunitas disetujui. */
-export function getCatalogSince(db: Db, since: number, now: number): CatalogResponse {
-  const version = getCatalogVersion(db);
+export async function getCatalogSince(db: Db, since: number, now: number): Promise<CatalogResponse> {
+  const version = await getCatalogVersion(db);
   const safeSince = Number.isFinite(since) && since > 0 ? Math.floor(since) : 0;
-  const rows = db
+  const rows = (await db
     .prepare('SELECT * FROM items WHERE version > ? ORDER BY version ASC, id ASC')
-    .all(safeSince) as unknown as ItemRow[];
+    .all(safeSince)) as unknown as ItemRow[];
   return {
     version,
     items: rows.map(rowToCatalogItem),
@@ -45,8 +45,8 @@ export function getCatalogSince(db: Db, since: number, now: number): CatalogResp
   };
 }
 
-export function getCatalogItem(db: Db, id: number): CatalogItem | null {
-  const row = getItemRow(db, id);
+export async function getCatalogItem(db: Db, id: number): Promise<CatalogItem | null> {
+  const row = await getItemRow(db, id);
   return row ? rowToCatalogItem(row) : null;
 }
 
@@ -54,17 +54,17 @@ function escapeLike(value: string): string {
   return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-export function listAdminItems(
+export async function listAdminItems(
   db: Db,
   options: { q?: string; limit?: number; offset?: number; includeInactive?: boolean; onlyInactive?: boolean; origin?: string },
-): AdminItemsResponse {
+): Promise<AdminItemsResponse> {
   const limit = Math.min(Math.max(Math.trunc(options.limit ?? 50), 1), 200);
   const offset = Math.max(Math.trunc(options.offset ?? 0), 0);
   const q = (options.q ?? '').trim();
   const clauses: string[] = [];
   const params: Array<string | number> = [];
   if (q) {
-    clauses.push("(name LIKE ? ESCAPE '\\' COLLATE NOCASE OR IFNULL(name_id, '') LIKE ? ESCAPE '\\' COLLATE NOCASE)");
+    clauses.push("(LOWER(name) LIKE LOWER(?) ESCAPE '\\' OR LOWER(COALESCE(name_id, '')) LIKE LOWER(?) ESCAPE '\\')");
     const like = `%${escapeLike(q)}%`;
     params.push(like, like);
   }
@@ -72,26 +72,36 @@ export function listAdminItems(
   if (options.onlyInactive) clauses.push('active = 0');
   if (options.origin === 'seed' || options.origin === 'community') clauses.push('origin = ?'), params.push(options.origin);
   const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
-  const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM items ${where}`).get(...params) as unknown as { c: number };
-  const rows = db
-    .prepare(`SELECT * FROM items ${where} ORDER BY name COLLATE NOCASE ASC, id ASC LIMIT ? OFFSET ?`)
-    .all(...params, limit, offset) as unknown as ItemRow[];
+  const totalRow = (await db.prepare(`SELECT COUNT(*) AS c FROM items ${where}`).get(...params)) as unknown as { c: number };
+  const rows = (await db
+    .prepare(`SELECT * FROM items ${where} ORDER BY lower(name) ASC, id ASC LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset)) as unknown as ItemRow[];
   return {
     items: rows.map(rowToLocalItem),
     total: totalRow.c,
-    version: getCatalogVersion(db),
+    version: await getCatalogVersion(db),
   };
 }
 
-export function nextCommunityItemId(db: Db): number {
-  const maxRow = db.prepare('SELECT MAX(id) AS max_id FROM items').get() as unknown as { max_id: number | null };
-  const next = Math.max(
-    getMetaInt(db, 'next_item_id', COMMUNITY_ITEM_ID_FLOOR),
-    COMMUNITY_ITEM_ID_FLOOR,
-    (maxRow.max_id ?? 0) + 1,
-  );
-  setMetaInt(db, 'next_item_id', next + 1);
-  return next;
+export async function nextCommunityItemId(db: Db): Promise<number> {
+  const maxRow = (await db.prepare('SELECT MAX(id) AS max_id FROM items').get()) as unknown as { max_id: number | null };
+  const candidate = Math.max(COMMUNITY_ITEM_ID_FLOOR, (maxRow.max_id ?? 0) + 1);
+  const row = await db
+    .prepare(
+      `INSERT INTO meta AS current_value (key, value) VALUES ('next_item_id', ?)
+       ON CONFLICT(key) DO UPDATE SET value = CAST(
+         CASE
+           WHEN CAST(current_value.value AS INTEGER) >= CAST(excluded.value AS INTEGER)
+             THEN CAST(current_value.value AS INTEGER) + 1
+           ELSE CAST(excluded.value AS INTEGER)
+         END
+         AS TEXT
+       )
+       RETURNING CAST(value AS INTEGER) - 1 AS allocated_id`,
+    )
+    .get<{ allocated_id: number }>(String(candidate + 1));
+  if (!row) throw new Error('Failed to allocate the next community item ID.');
+  return row.allocated_id;
 }
 
 export interface LoggedItemChange {
@@ -99,7 +109,7 @@ export interface LoggedItemChange {
   history: { oldValue: ProposedItemFields | null; newValue: ProposedItemFields; source: string };
 }
 
-export function recordItemHistory(
+export async function recordItemHistory(
   db: Db,
   itemId: number,
   changedBy: string | null,
@@ -107,8 +117,8 @@ export function recordItemHistory(
   oldValue: unknown,
   newValue: unknown,
   at: string,
-): void {
-  db.prepare(
+): Promise<void> {
+  await db.prepare(
     'INSERT INTO item_history (item_id, changed_at, changed_by, source, old_value, new_value) VALUES (?, ?, ?, ?, ?, ?)',
   ).run(
     itemId,
@@ -120,16 +130,16 @@ export function recordItemHistory(
   );
 }
 
-export function createAdminItem(
+export async function createAdminItem(
   db: Db,
   fields: ProposedItemFields,
   actorEmail: string,
   nowIso: string,
-): CatalogItem {
-  return withTransaction(db, () => {
-    const id = nextCommunityItemId(db);
-    const version = bumpCatalogVersion(db);
-    db.prepare(
+): Promise<CatalogItem> {
+  return withTransaction(db, async () => {
+    const id = await nextCommunityItemId(db);
+    const version = await bumpCatalogVersion(db);
+    await db.prepare(
       `INSERT INTO items (id, nexus_id, name, name_id, type, process_material, process_point, sell_price, stack_size, sources, origin, submission_id, edited_by_admin, active, version, created_at, updated_at)
        VALUES (?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, 'community', NULL, 1, 1, ?, ?, ?)`,
     ).run(
@@ -146,8 +156,8 @@ export function createAdminItem(
       nowIso,
       nowIso,
     );
-    recordItemHistory(db, id, actorEmail, 'admin_create', null, fields, nowIso);
-    addAudit(db, {
+    await recordItemHistory(db, id, actorEmail, 'admin_create', null, fields, nowIso);
+    await addAudit(db, {
       actorEmail,
       action: 'item.create',
       objectType: 'item',
@@ -155,7 +165,7 @@ export function createAdminItem(
       newValue: fields,
       at: nowIso,
     });
-    return rowToCatalogItem(getItemRow(db, id)!);
+    return rowToCatalogItem((await getItemRow(db, id))!);
   });
 }
 
@@ -165,15 +175,15 @@ export function createAdminItem(
  * menimpa item ini (edited_by_admin = 1). Item tidak pernah dihapus, hanya
  * dinonaktifkan lewat `active = false`.
  */
-export function updateAdminItem(
+export async function updateAdminItem(
   db: Db,
   id: number,
   patch: AdminItemPatch,
   actorEmail: string,
   nowIso: string,
-): CatalogItem {
-  return withTransaction(db, () => {
-    const row = getItemRow(db, id);
+): Promise<CatalogItem> {
+  return withTransaction(db, async () => {
+    const row = await getItemRow(db, id);
     if (!row) throw new HttpError(404, 'ITEM_NOT_FOUND', 'Item tidak ditemukan.');
     const before = rowToFields(row);
     const next: ProposedItemFields = {
@@ -191,8 +201,8 @@ export function updateAdminItem(
     const activeChanged = active !== (row.active !== 0);
     if (!fieldsChanged && !activeChanged) return rowToCatalogItem(row);
 
-    const version = bumpCatalogVersion(db);
-    db.prepare(
+    const version = await bumpCatalogVersion(db);
+    await db.prepare(
       `UPDATE items
        SET name = ?, name_id = ?, type = ?, process_material = ?, process_point = ?, sell_price = ?, stack_size = ?, sources = ?,
            active = ?, edited_by_admin = 1, version = ?, updated_at = ?
@@ -212,12 +222,12 @@ export function updateAdminItem(
       id,
     );
     if (fieldsChanged) {
-      recordItemHistory(db, id, actorEmail, 'admin_edit', before, next, nowIso);
+      await recordItemHistory(db, id, actorEmail, 'admin_edit', before, next, nowIso);
     }
     if (activeChanged) {
-      recordItemHistory(db, id, actorEmail, active ? 'admin_activate' : 'admin_deactivate', { active: !active }, { active }, nowIso);
+      await recordItemHistory(db, id, actorEmail, active ? 'admin_activate' : 'admin_deactivate', { active: !active }, { active }, nowIso);
     }
-    addAudit(db, {
+    await addAudit(db, {
       actorEmail,
       action: activeChanged ? (active ? 'item.activate' : 'item.deactivate') : 'item.update',
       objectType: 'item',
@@ -226,7 +236,7 @@ export function updateAdminItem(
       newValue: { ...next, active },
       at: nowIso,
     });
-    return rowToCatalogItem(getItemRow(db, id)!);
+    return rowToCatalogItem((await getItemRow(db, id))!);
   });
 }
 
@@ -240,10 +250,10 @@ interface HistoryRow {
   new_value: string | null;
 }
 
-export function getItemHistory(db: Db, itemId: number): AdminItemHistoryResponse {
-  const rows = db
+export async function getItemHistory(db: Db, itemId: number): Promise<AdminItemHistoryResponse> {
+  const rows = (await db
     .prepare('SELECT * FROM item_history WHERE item_id = ? ORDER BY id DESC LIMIT 200')
-    .all(itemId) as unknown as HistoryRow[];
+    .all(itemId)) as unknown as HistoryRow[];
   const history: ItemHistoryEntry[] = rows.map((row) => ({
     id: row.id,
     itemId: row.item_id,
