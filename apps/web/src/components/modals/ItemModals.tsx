@@ -186,12 +186,15 @@ export function ItemDetailModal({
           {item.stackSize === null ? (
             <Notice tone="warn">
               Ukuran stack belum ada di database. Kamu tetap bisa mencatat farming dan membuat pesanan (isi ukuran stack
-              khusus pesanan). Bantu lengkapi lewat <b>Usulkan Perubahan</b>.
+              khusus pesanan). {onSuggestChange ? <>Bantu lengkapi lewat <b>Usulkan Perubahan</b>.</> : 'Hubungi pengelola katalog bila data item perlu dilengkapi.'}
             </Notice>
           ) : (
             <div className="hint">
-              Ukuran stack diatur admin lewat usulan komunitas. Kamu bisa mengusulkan perbaikan data kapan saja lewat tombol{' '}
-              <b>Usulkan Perubahan</b>.
+              {onSuggestChange ? (
+                <>Ukuran stack diatur admin lewat usulan komunitas. Kamu bisa mengusulkan perbaikan data kapan saja lewat tombol <b>Usulkan Perubahan</b>.</>
+              ) : (
+                <>Data katalog dikelola melalui panel admin.</>
+              )}
             </div>
           )}
         </div>
@@ -201,7 +204,9 @@ export function ItemDetailModal({
             <div className="small strong">Sumber drop</div>
             {item.sources.length === 0 ? (
               <div className="small muted">
-                Belum ada data sumber drop untuk item ini. Kamu bisa menambahkannya lewat usulan perubahan.
+                {onSuggestChange
+                  ? 'Belum ada data sumber drop untuk item ini. Kamu bisa menambahkannya lewat usulan perubahan.'
+                  : 'Belum ada data sumber drop untuk item ini.'}
               </div>
             ) : (
               <div className="source-list" data-testid="item-detail-sources">

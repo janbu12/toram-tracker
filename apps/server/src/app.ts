@@ -386,6 +386,9 @@ export function buildApp(config: ServerConfig, options: BuildAppOptions = {}): B
 
   app.post('/api/submissions', async (request, reply) => {
     const session = requireUserMutation(request);
+    if (session.user.role === 'admin') {
+      throw new HttpError(403, 'ADMIN_CANNOT_SUBMIT', 'Akun admin tidak dapat mengirim usulan item.');
+    }
     const body = parseWith(submissionCreateSchema, request.body);
     const created = createSubmission(db, {
       kind: body.kind,

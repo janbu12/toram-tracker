@@ -323,6 +323,8 @@ export function OrderFormModal({
   const now = useAppStore((s) => s.now);
   const saveOrder = useAppStore((s) => s.saveOrder);
   const applySuggestedAllocations = useAppStore((s) => s.applySuggestedAllocations);
+  const auth = useAppStore((s) => s.auth);
+  const canSubmitItemProposal = auth.user?.role !== 'admin';
   const formId = useId();
   const editing = order !== null;
 
@@ -519,7 +521,8 @@ export function OrderFormModal({
               </div>
               <div className="hint">
                 Isi ukuran stack khusus untuk pesanan ini (tidak mengubah database). Bila dikosongkan, jumlah pesanan ditulis
-                dalam satuan item. Bantu kembangkan web ini: usulkan ukuran stack agar pemain lain tidak perlu mengisi lagi.
+                dalam satuan item.
+                {canSubmitItemProposal ? ' Bantu kembangkan web ini: usulkan ukuran stack agar pemain lain tidak perlu mengisi lagi.' : ''}
               </div>
             </div>
             <div className="field" style={{ maxWidth: 170 }}>
@@ -538,9 +541,11 @@ export function OrderFormModal({
                 data-testid="order-stack-input"
               />
             </div>
-            <Button size="sm" variant="soft" icon="upload" onClick={() => setSuggestOpen(true)} data-testid="order-suggest-stack">
-              Sekaligus ajukan usulan
-            </Button>
+            {canSubmitItemProposal ? (
+              <Button size="sm" variant="soft" icon="upload" onClick={() => setSuggestOpen(true)} data-testid="order-suggest-stack">
+                Sekaligus ajukan usulan
+              </Button>
+            ) : null}
             {overrideInvalid ? (
               <div className="field-error" style={{ flexBasis: '100%' }} role="alert">
                 Ukuran stack harus bilangan bulat {LIMITS.itemStackSizeMin}–{LIMITS.itemStackSizeMax}.

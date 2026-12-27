@@ -24,6 +24,7 @@ export function ItemsPage() {
   const items = useAppStore((s) => s.items);
   const submissions = useAppStore((s) => s.submissions);
   const auth = useAppStore((s) => s.auth);
+  const isAdmin = auth.authenticated && auth.user?.role === 'admin';
   const language = useAppStore((s) => s.settings.language);
   const syncCatalog = useAppStore((s) => s.syncCatalog);
   const refreshMySubmissions = useAppStore((s) => s.refreshMySubmissions);
@@ -85,16 +86,26 @@ export function ItemsPage() {
     <div className="page">
       <PageHeader
         title="Item"
-        subtitle="Cari item dari database dua bahasa (Inggris & Indonesia), usulkan item baru atau perubahan data, dan pantau usulanmu."
+        subtitle={
+          isAdmin
+            ? 'Cari item dari database dua bahasa (Inggris & Indonesia). Pengajuan usulan item hanya tersedia untuk pemain.'
+            : 'Cari item dari database dua bahasa (Inggris & Indonesia), usulkan item baru atau perubahan data, dan pantau usulanmu.'
+        }
         actions={
-          <Button
-            variant="primary"
-            icon="upload"
-            onClick={() => setSubmissionModal({ mode: 'baru', initialName: '' })}
-            data-testid="new-submission"
-          >
-            Usulkan Item
-          </Button>
+          isAdmin ? (
+            <a href="/admin" className="btn btn-secondary" data-testid="admin-panel-link">
+              <Icon name="shield" size={16} /> Panel Admin
+            </a>
+          ) : (
+            <Button
+              variant="primary"
+              icon="upload"
+              onClick={() => setSubmissionModal({ mode: 'baru', initialName: '' })}
+              data-testid="new-submission"
+            >
+              Usulkan Item
+            </Button>
+          )
         }
       />
 
@@ -150,12 +161,16 @@ export function ItemsPage() {
             icon="search"
             title="Item tidak ditemukan"
             description={
-              <>
-                Tidak ada item yang cocok dengan <b>“{trimmedQuery}”</b> di katalog perangkat ini. Bila item ini belum ada di
-                database, kamu bisa mengusulkannya agar tersedia untuk semua pemain setelah disetujui admin.
-              </>
+              isAdmin ? (
+                <>Tidak ada item yang cocok dengan <b>“{trimmedQuery}”</b> di katalog perangkat ini.</>
+              ) : (
+                <>
+                  Tidak ada item yang cocok dengan <b>“{trimmedQuery}”</b> di katalog perangkat ini. Bila item ini belum ada di
+                  database, kamu bisa mengusulkannya agar tersedia untuk semua pemain setelah disetujui admin.
+                </>
+              )
             }
-            action={
+            action={isAdmin ? undefined : (
               <Button
                 variant="primary"
                 icon="upload"
@@ -164,7 +179,7 @@ export function ItemsPage() {
               >
                 Usulkan “{trimmedQuery}”
               </Button>
-            }
+            )}
           />
         )
       ) : (
@@ -212,7 +227,7 @@ export function ItemsPage() {
 
       <HeldLegacyPanel />
 
-      <section className="card stack-sm" data-testid="my-submissions">
+      {!isAdmin ? <section className="card stack-sm" data-testid="my-submissions">
         <div className="row-between wrap gap-sm">
           <div className="grow">
             <h2 className="card-title">
@@ -337,7 +352,7 @@ export function ItemsPage() {
             })}
           </div>
         )}
-      </section>
+      </section> : null}
 
       {detailItemId !== null ? (
         <ItemDetailModal
@@ -347,7 +362,7 @@ export function ItemsPage() {
             setDetailItemId(null);
             setFarmingItemId(item.id);
           }}
-          onSuggestChange={(item) => {
+          onSuggestChange={isAdmin ? undefined : (item) => {
             setDetailItemId(null);
             setSubmissionModal({ mode: 'perubahan', item });
           }}

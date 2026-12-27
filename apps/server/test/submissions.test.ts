@@ -76,6 +76,12 @@ describe('pengajuan usulan item (pemain)', () => {
     expect(res.json().error.code).toBe('UNAUTHORIZED');
   });
 
+  it('akun admin tetap bisa memakai akun pemain tetapi tidak bisa mengirim usulan item', async () => {
+    const res = await submitProposal(ctx, admin, { name: 'Usulan Admin' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().error.code).toBe('ADMIN_CANNOT_SUBMIT');
+  });
+
   it('mengajukan item baru: status menunggu, belum masuk database item', async () => {
     const res = await submitProposal(ctx, player, { name: 'Spina Kristal Uji' });
     expect(res.statusCode).toBe(201);

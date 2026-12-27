@@ -40,6 +40,7 @@ function LegacyStatusTone(status: HeldLegacyItem['status']): 'slate' | 'amber' |
 function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: number }) {
   const items = useAppStore((s) => s.items);
   const auth = useAppStore((s) => s.auth);
+  const isAdmin = auth.authenticated && auth.user?.role === 'admin';
   const language = useAppStore((s) => s.settings.language);
   const submitHeldLegacyItem = useAppStore((s) => s.submitHeldLegacyItem);
   const resolveHeldLegacyItem = useAppStore((s) => s.resolveHeldLegacyItem);
@@ -116,8 +117,9 @@ function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: nu
 
       {item.status === 'belum_diusulkan' ? (
         <div className="hint">
-          Item pribadi dari data versi lama diubah menjadi usulan item baru. Kirim usulan agar bisa ditinjau admin; data yang
-          memakai item ini ditahan sampai usulan disetujui atau dihubungkan ke item pengganti.
+          Item pribadi dari data versi lama diubah menjadi usulan item baru. {isAdmin
+            ? 'Akun admin tidak dapat mengirim usulan; hubungkan ke item katalog yang ada agar data tertahan bisa dipulihkan.'
+            : 'Kirim usulan agar bisa ditinjau admin; data yang memakai item ini ditahan sampai usulan disetujui atau dihubungkan ke item pengganti.'}
         </div>
       ) : null}
       {item.status === 'menunggu' ? (
@@ -138,7 +140,7 @@ function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: nu
       ) : null}
 
       <div className="row wrap gap-sm">
-        {item.status === 'belum_diusulkan' ? (
+        {item.status === 'belum_diusulkan' && !isAdmin ? (
           <Button
             size="sm"
             variant="primary"
