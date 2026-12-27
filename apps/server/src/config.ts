@@ -25,7 +25,6 @@ export interface ServerConfig {
   /** Folder data game pendukung (monster, map, detail, referensi). */
   gameDataDir: string;
   googleClientId: string | null;
-  googleClientSecret: string | null;
   /** Email Google satu-satunya admin. */
   adminEmail: string | null;
   /** Mode uji: mengaktifkan `/api/auth/test-login` tanpa Google sungguhan. */
@@ -45,10 +44,14 @@ function intFromEnv(value: string | undefined, fallback: number): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : fallback;
 }
 
+function resolveConfiguredPath(value: string): string {
+  return path.isAbsolute(value) ? path.normalize(value) : path.resolve(REPO_ROOT, value);
+}
+
 export type ConfigOverrides = Partial<ServerConfig>;
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: ConfigOverrides = {}): ServerConfig {
-  const dataDir = env.DATA_DIR ? path.resolve(env.DATA_DIR) : path.join(SERVER_ROOT, 'data');
+  const dataDir = env.DATA_DIR ? resolveConfiguredPath(env.DATA_DIR) : path.join(SERVER_ROOT, 'data');
   const defaultWebDist = path.join(REPO_ROOT, 'apps', 'web', 'dist');
   const defaultAdminDist = path.join(REPO_ROOT, 'apps', 'admin', 'dist');
   const serveWeb = env.SERVE_WEB !== 'false';
@@ -56,7 +59,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
     env.WEB_DIST_DIR !== undefined
       ? env.WEB_DIST_DIR.trim() === ''
         ? null
-        : path.resolve(env.WEB_DIST_DIR)
+        : resolveConfiguredPath(env.WEB_DIST_DIR)
       : serveWeb
         ? defaultWebDist
         : null;
@@ -64,7 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
     env.ADMIN_DIST_DIR !== undefined
       ? env.ADMIN_DIST_DIR.trim() === ''
         ? null
-        : path.resolve(env.ADMIN_DIST_DIR)
+        : resolveConfiguredPath(env.ADMIN_DIST_DIR)
       : serveWeb
         ? defaultAdminDist
         : null;
@@ -72,14 +75,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env, overrides: Conf
   const base: ServerConfig = {
     port: intFromEnv(env.PORT, 8787),
     host: env.HOST?.trim() || '127.0.0.1',
-    dbPath: env.DB_PATH ? path.resolve(env.DB_PATH) : path.join(dataDir, 'toram-tracker.sqlite'),
-    uploadDir: env.UPLOAD_DIR ? path.resolve(env.UPLOAD_DIR) : path.join(dataDir, 'uploads'),
+    dbPath: env.DB_PATH ? resolveConfiguredPath(env.DB_PATH) : path.join(dataDir, 'toram-tracker.sqlite'),
+    uploadDir: env.UPLOAD_DIR ? resolveConfiguredPath(env.UPLOAD_DIR) : path.join(dataDir, 'uploads'),
     webDistDir,
     adminDistDir,
-    seedFile: env.SEED_FILE ? path.resolve(env.SEED_FILE) : path.join(REPO_ROOT, 'doc', 'toram-items.json'),
-    gameDataDir: env.GAME_DATA_DIR ? path.resolve(env.GAME_DATA_DIR) : path.join(REPO_ROOT, 'doc'),
+    seedFile: env.SEED_FILE ? resolveConfiguredPath(env.SEED_FILE) : path.join(REPO_ROOT, 'doc', 'toram-items.json'),
+    gameDataDir: env.GAME_DATA_DIR ? resolveConfiguredPath(env.GAME_DATA_DIR) : path.join(REPO_ROOT, 'doc'),
     googleClientId: env.GOOGLE_CLIENT_ID?.trim() || null,
-    googleClientSecret: env.GOOGLE_CLIENT_SECRET?.trim() || null,
     adminEmail: env.ADMIN_EMAIL?.trim().toLowerCase() || null,
     testAuth: env.AUTH_TEST_MODE === 'true',
     sessionTtlMs: intFromEnv(env.SESSION_TTL_DAYS, 30) * 24 * 60 * 60 * 1000,

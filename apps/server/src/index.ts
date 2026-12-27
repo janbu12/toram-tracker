@@ -85,8 +85,8 @@ async function main(): Promise<void> {
     if (!config.adminEmail) {
       app.log.warn('ADMIN_EMAIL belum diatur; tidak ada pengguna yang bisa mengakses halaman admin.');
     }
-    if (!config.googleClientId || !config.googleClientSecret) {
-      app.log.warn('GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum diatur; login Google tidak tersedia.');
+    if (!config.googleClientId) {
+      app.log.warn('GOOGLE_CLIENT_ID belum diatur; login Google tidak tersedia.');
     }
   } catch (error) {
     if (error instanceof HttpError) {

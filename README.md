@@ -118,8 +118,7 @@ Toram-Tracker/
 
 ## Configuration
 
-Salin `.env.example` menjadi `.env` lalu sesuaikan nilai lokal atau produksi.
-Server saat ini membaca variabel dari environment proses; gunakan `node --env-file=.env` atau muat `.env` melalui proses hosting/container.
+Salin `.env.example` menjadi `.env` di root repository lalu sesuaikan nilainya. Script server (`npm run dev`, `npm run start -w @toram/server`, `seed:import`, dan `admin:create`) otomatis memuat file tersebut. Path relatif di `.env` dihitung dari root repository.
 
 Environment variables for the server:
 
