@@ -38,8 +38,7 @@
     {
       "source": "/admin/:path*",
       "destination": {
-        "service": "admin",
-        "path": "/:path*"
+        "service": "admin"
       }
     },
     {
