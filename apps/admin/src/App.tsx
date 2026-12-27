@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type {
   AdminDashboard,
@@ -273,9 +273,63 @@ function SubmissionModal({ item, reason, setReason, onApprove, onReject, onClose
   onApprove: () => void; onReject: () => void; onClose: () => void;
 }) {
   const fields: (keyof ProposedItemFields)[] = ['name', 'nameId', 'type', 'stackSize', 'processMaterial', 'processPoint', 'sellPrice'];
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector =
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled])';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+
+      const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? []);
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        dialogRef.current?.focus();
+        return;
+      }
+      if (event.shiftKey && (document.activeElement === first || document.activeElement === dialogRef.current)) {
+        event.preventDefault();
+        last.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === last || !dialogRef.current?.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', onKeyDown);
+    const timer = window.setTimeout(() => {
+      const first = dialogRef.current?.querySelector<HTMLElement>(focusableSelector);
+      (first ?? dialogRef.current)?.focus();
+    });
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      window.clearTimeout(timer);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, []);
+
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal"><div className="modal-head"><h2>{item.proposed.name}</h2><button onClick={onClose}>×</button></div>
+      <div
+        className="modal"
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Tinjau usulan ${item.proposed.name}`}
+        tabIndex={-1}
+      ><div className="modal-head"><h2>{item.proposed.name}</h2><button onClick={onClose} aria-label="Tutup">×</button></div>
         {item.stale && <div className="alert warn">Item database sudah berubah sejak usulan dibuat. Periksa perubahan sebelum menyetujui.</div>}
         <div className="compare">{fields.map((field) => <div key={field}><span>{field}</span><b>{item.baseSnapshot ? String(item.baseSnapshot[field] ?? '-') : '-'}</b><b>{String(item.proposed[field] ?? '-')}</b></div>)}</div>
         {item.note && <p className="note">{item.note}</p>}
