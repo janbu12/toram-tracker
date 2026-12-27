@@ -4,16 +4,10 @@
     "admin": {
       "root": "apps/admin",
       "framework": "vite",
-      "routes": [
+      "rewrites": [
         {
-          "src": "^/admin/(.*)$",
-          "transforms": [
-            {
-              "type": "request.path",
-              "op": "set",
-              "args": "/$1"
-            }
-          ]
+          "source": "/admin/:path*",
+          "destination": "/:path*"
         }
       ]
     },
