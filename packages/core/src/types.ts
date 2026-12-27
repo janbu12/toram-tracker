@@ -73,7 +73,14 @@ export interface Allocation {
   updatedAt: string;
 }
 
-export type LedgerKind = 'farming' | 'transfer' | 'delivery' | 'correction' | 'reversal';
+export type LedgerKind =
+  | 'farming'
+  | 'transfer'
+  | 'gift_pending'
+  | 'gift_claim'
+  | 'delivery'
+  | 'correction'
+  | 'reversal';
 export type Jalur = 'gift' | 'trade';
 
 /**
@@ -96,6 +103,8 @@ export interface LedgerEntry {
   /** Kiriman gift yang memotong kuota (0 saat tiket aktif). */
   quotaUsed: number;
   method: Jalur | null;
+  /** Transfer gift yang masih menunggu di inbox gift, belum masuk storage tujuan. */
+  pendingGift?: boolean;
   /** Hanya untuk kind 'reversal': id entri asal. */
   reversesId: UUID | null;
   note: string;
@@ -201,6 +210,8 @@ export interface OrderDerived {
 
 export interface StockInfo {
   stockUnits: number;
+  pendingGiftUnits: number;
+  pendingGiftSends: number;
   reservedUnits: number;
   unreservedUnits: number;
   reservedByOrder: Record<UUID, number>;

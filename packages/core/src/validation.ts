@@ -92,7 +92,7 @@ export const allocationSchema: z.ZodType<Allocation> = z.object({
 export const ledgerEntrySchema: z.ZodType<LedgerEntry> = z.object({
   id: z.string().min(1),
   createdAt: isoDateTime,
-  kind: z.enum(['farming', 'transfer', 'delivery', 'correction', 'reversal']),
+  kind: z.enum(['farming', 'transfer', 'gift_pending', 'gift_claim', 'delivery', 'correction', 'reversal']),
   itemId: z.number().int(),
   fromAccountId: z.string().min(1).nullable(),
   toAccountId: z.string().min(1).nullable(),
@@ -101,6 +101,7 @@ export const ledgerEntrySchema: z.ZodType<LedgerEntry> = z.object({
   sends: z.number().int(),
   quotaUsed: z.number().int(),
   method: z.enum(['gift', 'trade']).nullable(),
+  pendingGift: z.boolean().optional(),
   reversesId: z.string().min(1).nullable(),
   note: z.string(),
 });
@@ -270,6 +271,27 @@ function checkIntegrity(data: BackupData, push: (message: string) => void): void
       case 'transfer':
         if (!entry.fromAccountId || !entry.toAccountId) push(`Ledger ${entry.id}: transfer butuh akun asal dan tujuan.`);
         if (!entry.method) push(`Ledger ${entry.id}: transfer butuh jalur gift/trade.`);
+        if (entry.pendingGift && entry.method !== 'gift') push(`Ledger ${entry.id}: gift tertunda harus memakai jalur gift.`);
+        if (entry.pendingGift && entry.orderId) push(`Ledger ${entry.id}: gift tertunda tidak boleh ditautkan ke pesanan.`);
+        if (entry.pendingGift && entry.sends < 1) push(`Ledger ${entry.id}: gift tertunda harus memiliki jumlah kiriman.`);
+        break;
+      case 'gift_claim':
+        if (entry.fromAccountId || !entry.toAccountId || entry.orderId || entry.method) {
+          push(`Ledger ${entry.id}: klaim gift hanya boleh menambahkan stok ke akun tujuan.`);
+        }
+        if (entry.toAccountId && accounts.get(entry.toAccountId)?.role !== 'gudang') {
+          push(`Ledger ${entry.id}: gift hanya bisa diambil ke akun gudang.`);
+        }
+        if (entry.sends < 1) push(`Ledger ${entry.id}: pengambilan gift harus memiliki jumlah kiriman.`);
+        break;
+      case 'gift_pending':
+        if (!entry.fromAccountId || !entry.toAccountId || entry.fromAccountId !== entry.toAccountId || entry.orderId || entry.method) {
+          push(`Ledger ${entry.id}: penandaan gift harus memindahkan stok storage akun gudang ke gift tertunda.`);
+        }
+        if (entry.fromAccountId && accounts.get(entry.fromAccountId)?.role !== 'gudang') {
+          push(`Ledger ${entry.id}: stok yang ditandai sebagai gift harus berasal dari akun gudang.`);
+        }
+        if (entry.sends < 1) push(`Ledger ${entry.id}: gift tertunda harus memiliki jumlah kiriman.`);
         break;
       case 'delivery':
         if (!entry.fromAccountId || !entry.orderId) push(`Ledger ${entry.id}: pengiriman butuh akun pengirim dan pesanan.`);

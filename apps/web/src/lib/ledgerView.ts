@@ -14,6 +14,8 @@ export type KindTone = 'teal' | 'amber' | 'red' | 'blue' | 'violet' | 'slate';
 export const KIND_TONES: Record<LedgerEntry['kind'], KindTone> = {
   farming: 'teal',
   transfer: 'violet',
+  gift_pending: 'amber',
+  gift_claim: 'teal',
   delivery: 'blue',
   correction: 'amber',
   reversal: 'red',
@@ -71,7 +73,13 @@ export function describeLedgerEntry(
     case 'transfer':
       flow = `${qty}: ${accountName(source.fromAccountId)} → ${accountName(source.toAccountId)} · ${
         source.method ? JALUR_LABELS[source.method] : '—'
-      }${orderSuffix(source.orderId)}`;
+      }${source.pendingGift ? ' · menunggu di Gift' : ''}${orderSuffix(source.orderId)}`;
+      break;
+    case 'gift_claim':
+      flow = `${qty}: Gift → storage ${accountName(source.toAccountId)}`;
+      break;
+    case 'gift_pending':
+      flow = `${qty}: Storage → gift tertunda ${accountName(source.fromAccountId)}`;
       break;
     case 'delivery': {
       const order = source.orderId ? ctx.orders.find((candidate) => candidate.id === source.orderId) : undefined;

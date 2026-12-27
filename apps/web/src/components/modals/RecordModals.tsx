@@ -5,6 +5,7 @@ import {
   DELIVERY_METHOD_LABELS,
   JALUR_LABELS,
   LIMITS,
+  MAX_PENDING_GIFTS_PER_ACCOUNT,
   calculateSends,
   effectiveStackSize,
   formatQty,
@@ -464,6 +465,7 @@ export function TransferModal({
   const [itemId, setItemId] = useState<number | null>(initialItemId);
   const [qty, setQty] = useState('');
   const [method, setMethod] = useState<Jalur>('trade');
+  const [pendingGift, setPendingGift] = useState(false);
   const [orderId, setOrderId] = useState('');
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -488,6 +490,13 @@ export function TransferModal({
       ? calculateSends(units, stack, method, gameSettings.tradeMaxStacksPerTrade)
       : null;
   const exceedsAvailable = units !== null && units > available;
+  const pendingSendsAtTarget = toAccount
+    ? items.reduce((sum, entry) => sum + getStockInfo(derived, toAccount.id, entry.id).pendingGiftSends, 0)
+    : 0;
+  const exceedsGiftInboxLimit =
+    pendingGift &&
+    sends !== null &&
+    pendingSendsAtTarget + sends > MAX_PENDING_GIFTS_PER_ACCOUNT;
 
   function handleItemChange(nextId: number | null) {
     setItemId(nextId);
@@ -524,6 +533,10 @@ export function TransferModal({
       setError('Jumlah transfer harus lebih dari 0 stk.');
       return;
     }
+    if (pendingGift && sends !== null && pendingSendsAtTarget + sends > MAX_PENDING_GIFTS_PER_ACCOUNT) {
+      setError(`Inbox gift akun tujuan sudah mencapai batas ${MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman.`);
+      return;
+    }
     setSaving(true);
     const result = await recordEntry({
       kind: 'transfer',
@@ -533,6 +546,7 @@ export function TransferModal({
       orderId: selectedOrder?.order.id ?? null,
       units,
       method,
+      ...(pendingGift ? { pendingGift: true } : {}),
       note,
     });
     setSaving(false);
@@ -554,7 +568,7 @@ export function TransferModal({
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Batal
           </Button>
-          <Button variant="primary" type="submit" form={formId} icon="transfer" loading={saving} disabled={missingAccounts} data-testid="transfer-submit">
+          <Button variant="primary" type="submit" form={formId} icon="transfer" loading={saving} disabled={missingAccounts || exceedsGiftInboxLimit} data-testid="transfer-submit">
             Simpan Transfer
           </Button>
         </>
@@ -648,8 +662,35 @@ export function TransferModal({
         ) : null}
 
         <Field label="Jalur transfer" hint="Hanya gift yang memakai kuota gift harian. Trade dibatasi jumlah stk per trade di Pengaturan.">
-          <MethodSegmented method={method} onChange={setMethod} idPrefix="transfer" />
+          <MethodSegmented
+            method={method}
+            onChange={(nextMethod) => {
+              setMethod(nextMethod);
+              setPendingGift(nextMethod === 'gift');
+            }}
+            idPrefix="transfer"
+          />
         </Field>
+
+        {method === 'gift' ? (
+          <label className="pending-gift-toggle">
+            <input
+              type="checkbox"
+              checked={pendingGift}
+              onChange={(event) => {
+                setPendingGift(event.target.checked);
+                if (event.target.checked) setOrderId('');
+              }}
+              data-testid="transfer-pending-gift"
+            />
+            <span>
+              <span className="strong">Belum diambil dari Gift</span>
+              <span className="small muted">
+                Default untuk Gift. Inbox tujuan dibatasi 1.000 kiriman; kapasitas kembali tersedia setelah gift diambil.
+              </span>
+            </span>
+          </label>
+        ) : null}
 
         {item && stack !== null && units !== null && sends !== null && fromAccount ? (
           method === 'gift' ? (
@@ -680,7 +721,14 @@ export function TransferModal({
           )
         ) : null}
 
-        {eligibleOrders.length > 0 ? (
+        {pendingGift && toAccount && sends !== null ? (
+          <InfoBox tone={exceedsGiftInboxLimit ? 'warn' : 'info'}>
+            Inbox {toAccount.name}: {pendingSendsAtTarget}/{MAX_PENDING_GIFTS_PER_ACCOUNT} gift menunggu. Kiriman ini menambah{' '}
+            {sends}; sisa kapasitas {Math.max(0, MAX_PENDING_GIFTS_PER_ACCOUNT - pendingSendsAtTarget)}.
+          </InfoBox>
+        ) : null}
+
+        {!pendingGift && eligibleOrders.length > 0 ? (
           <Field
             label="Tautkan ke pesanan"
             htmlFor="transfer-order"
@@ -706,7 +754,9 @@ export function TransferModal({
         ) : null}
 
         <div className="hint">
-          Transfer internal tidak mengubah total stok semua akun. Hanya gift dari akun tanpa tiket yang memakai kuota.
+          {pendingGift
+            ? 'Gift tertunda mengurangi stok akun asal, tetapi belum menambah stok storage atau bisa dipakai untuk pesanan sampai diambil.'
+            : 'Transfer internal tidak mengubah total stok semua akun. Hanya gift dari akun tanpa tiket yang memakai kuota.'}
         </div>
 
         <Field label="Catatan" htmlFor="transfer-note" optional>
@@ -721,6 +771,385 @@ export function TransferModal({
           />
         </Field>
 
+        <FormError message={error} />
+      </form>
+    </Modal>
+  );
+}
+
+export interface ClaimGiftModalProps {
+  onClose: () => void;
+  initialAccountId: string;
+  initialItemId?: number | null;
+}
+
+export function ClaimGiftModal({ onClose, initialAccountId, initialItemId = null }: ClaimGiftModalProps) {
+  const accounts = useAppStore((s) => s.accounts);
+  const items = useAppStore((s) => s.items);
+  const derived = useAppStore((s) => s.derived);
+  const language = useAppStore((s) => s.settings.language);
+  const recordEntry = useAppStore((s) => s.recordEntry);
+  const formId = useId();
+  const account = accounts.find((entry) => entry.id === initialAccountId && entry.role === 'gudang' && !entry.archivedAt) ?? null;
+  const pendingItems = useMemo(
+    () =>
+      account
+        ? items.filter((entry) => getStockInfo(derived, account.id, entry.id).pendingGiftUnits > 0)
+        : [],
+    [account, items, derived],
+  );
+  const [itemId, setItemId] = useState<number | null>(initialItemId);
+  const [qty, setQty] = useState('');
+  const [giftCount, setGiftCount] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const item = itemId === null ? null : pendingItems.find((entry) => entry.id === itemId) ?? null;
+  const stack = item && itemHasStack(item) ? item.stackSize : null;
+  const pendingUnits = account && item ? getStockInfo(derived, account.id, item.id).pendingGiftUnits : 0;
+  const pendingSends = account && item ? getStockInfo(derived, account.id, item.id).pendingGiftSends : 0;
+  const units = item && qty.trim() !== ''
+    ? stack !== null
+      ? stkInputToUnits(qty, stack)
+      : unitsInputToUnits(qty)
+    : null;
+  const claimedSends =
+    stack !== null && units !== null ? calculateSends(units, stack, 'gift', 1) : unitsInputToUnits(giftCount);
+  const exceedsPending = (units !== null && units > pendingUnits) || (claimedSends !== null && claimedSends > pendingSends);
+
+  useEffect(() => {
+    if (initialItemId !== null && pendingItems.some((entry) => entry.id === initialItemId)) {
+      setItemId(initialItemId);
+    } else if (!pendingItems.some((entry) => entry.id === itemId)) {
+      setItemId(pendingItems[0]?.id ?? null);
+    }
+  }, [initialItemId, itemId, pendingItems]);
+
+  useEffect(() => {
+    setQty('');
+    setGiftCount('');
+  }, [itemId]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (!account) {
+      setError('Akun gudang tidak ditemukan atau sudah diarsipkan.');
+      return;
+    }
+    if (!item) {
+      setError('Tidak ada item gift tertunda untuk diambil.');
+      return;
+    }
+    if (units === null) {
+      setError(stack !== null ? 'Jumlah pengambilan harus lebih dari 0 stk.' : 'Jumlah harus berupa bilangan bulat lebih dari 0 item.');
+      return;
+    }
+    if (claimedSends === null) {
+      setError('Masukkan jumlah kiriman gift yang benar-benar diambil.');
+      return;
+    }
+    if (units > pendingUnits) {
+      setError(`Jumlah pengambilan melebihi gift tertunda (${formatQty(pendingUnits, stack)}).`);
+      return;
+    }
+    if (claimedSends > pendingSends) {
+      setError(`Jumlah kiriman melebihi gift yang masih tertunda (${pendingSends}).`);
+      return;
+    }
+    setSaving(true);
+    const result = await recordEntry({ kind: 'gift_claim', itemId: item.id, accountId: account.id, units, sends: claimedSends });
+    setSaving(false);
+    if (result.ok) onClose();
+    else setError(domainErrorText(result.errors));
+  }
+
+  function fillPending() {
+    if (!item) return;
+    setQty(stack !== null ? formatStkInput(pendingUnits / stack) : String(pendingUnits));
+    setGiftCount(String(pendingSends));
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Ambil Gift ke Storage"
+      subtitle={account ? `Catat item yang sudah diklaim ke storage akun ${account.name}.` : 'Akun gudang tidak tersedia.'}
+      testId="claim-gift-modal"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Batal</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form={formId}
+            icon="gift"
+            loading={saving}
+            disabled={!account || pendingItems.length === 0 || exceedsPending}
+            data-testid="claim-gift-submit"
+          >
+            Catat Pengambilan
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} className="stack" onSubmit={submit} noValidate>
+        {!account || pendingItems.length === 0 ? (
+          <InfoBox tone="info">Tidak ada gift tertunda pada akun gudang ini.</InfoBox>
+        ) : (
+          <>
+            <Field label="Item yang diambil" htmlFor="claim-gift-item">
+              <select
+                id="claim-gift-item"
+                className="select"
+                value={itemId ?? ''}
+                onChange={(event) => setItemId(event.target.value ? Number(event.target.value) : null)}
+                data-testid="claim-gift-item"
+              >
+                {pendingItems.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {itemDisplayName(entry, language)} · {getStockInfo(derived, account.id, entry.id).pendingGiftSends} gift · {formatQty(getStockInfo(derived, account.id, entry.id).pendingGiftUnits, entry.stackSize)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <InfoBox tone="info">
+              Menunggu di Gift: <b>{pendingSends} gift</b> ({formatQty(pendingUnits, stack)}). Pengambilan mengurangi jumlah gift tertunda dan memindahkan item ke storage.
+            </InfoBox>
+            {stack === null ? (
+              <Field
+                label="Jumlah kiriman gift yang diambil"
+                htmlFor="claim-gift-count"
+                hint={`Ukuran stack belum diketahui, jadi jumlah kiriman perlu diisi terpisah. Maksimal ${pendingSends}.`}
+              >
+                <input
+                  id="claim-gift-count"
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={pendingSends}
+                  step={1}
+                  inputMode="numeric"
+                  value={giftCount}
+                  onChange={(event) => setGiftCount(event.target.value)}
+                  data-testid="claim-gift-count"
+                />
+              </Field>
+            ) : units !== null ? (
+              <InfoBox tone={claimedSends !== null && claimedSends > pendingSends ? 'warn' : 'info'}>
+                Jumlah ini memakai <b>{claimedSends} gift</b> dari {pendingSends} yang menunggu.
+              </InfoBox>
+            ) : null}
+            <StkInput
+              id="claim-gift-qty"
+              label="Jumlah yang diambil"
+              value={qty}
+              onChange={setQty}
+              unit={stack !== null ? 'stk' : 'item'}
+              hint={stack !== null ? 'Jumlah gift dihitung otomatis dari jumlah stk.' : 'Ukuran stack belum diketahui, masukkan jumlah item bulat.'}
+              quick={[{ label: 'Ambil semua', onClick: fillPending }]}
+            />
+            {exceedsPending ? <InfoBox tone="warn">Jumlah melebihi gift yang masih menunggu diambil.</InfoBox> : null}
+          </>
+        )}
+        <FormError message={error} />
+      </form>
+    </Modal>
+  );
+}
+
+export interface MarkGiftPendingModalProps {
+  onClose: () => void;
+  initialAccountId: string;
+  initialItemId?: number | null;
+}
+
+export function MarkGiftPendingModal({
+  onClose,
+  initialAccountId,
+  initialItemId = null,
+}: MarkGiftPendingModalProps) {
+  const accounts = useAppStore((s) => s.accounts);
+  const items = useAppStore((s) => s.items);
+  const derived = useAppStore((s) => s.derived);
+  const language = useAppStore((s) => s.settings.language);
+  const recordEntry = useAppStore((s) => s.recordEntry);
+  const formId = useId();
+  const account = accounts.find((entry) => entry.id === initialAccountId && entry.role === 'gudang' && !entry.archivedAt) ?? null;
+  const availableItems = useMemo(
+    () =>
+      account
+        ? items.filter((entry) => getStockInfo(derived, account.id, entry.id).unreservedUnits > 0)
+        : [],
+    [account, items, derived],
+  );
+  const [itemId, setItemId] = useState<number | null>(initialItemId);
+  const [qty, setQty] = useState('');
+  const [giftCount, setGiftCount] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const item = itemId === null ? null : availableItems.find((entry) => entry.id === itemId) ?? null;
+  const stack = item && itemHasStack(item) ? item.stackSize : null;
+  const availableUnits = account && item ? getStockInfo(derived, account.id, item.id).unreservedUnits : 0;
+  const pendingSendsAtAccount = account
+    ? items.reduce((sum, entry) => sum + getStockInfo(derived, account.id, entry.id).pendingGiftSends, 0)
+    : 0;
+  const units =
+    item && qty.trim() !== ''
+      ? stack !== null
+        ? stkInputToUnits(qty, stack)
+        : unitsInputToUnits(qty)
+      : null;
+  const newGiftCount =
+    stack !== null && units !== null ? calculateSends(units, stack, 'gift', 1) : unitsInputToUnits(giftCount);
+  const exceedsGiftInboxLimit =
+    newGiftCount !== null && pendingSendsAtAccount + newGiftCount > MAX_PENDING_GIFTS_PER_ACCOUNT;
+  const exceedsAvailable = units !== null && units > availableUnits;
+
+  useEffect(() => {
+    if (initialItemId !== null && availableItems.some((entry) => entry.id === initialItemId)) {
+      setItemId(initialItemId);
+    } else if (!availableItems.some((entry) => entry.id === itemId)) {
+      setItemId(availableItems[0]?.id ?? null);
+    }
+  }, [initialItemId, itemId, availableItems]);
+
+  useEffect(() => {
+    setQty('');
+    setGiftCount('');
+  }, [itemId]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (!account) {
+      setError('Akun gudang tidak ditemukan atau sudah diarsipkan.');
+      return;
+    }
+    if (!item) {
+      setError('Tidak ada stok storage bebas untuk ditandai.');
+      return;
+    }
+    if (units === null) {
+      setError(stack !== null ? 'Jumlah harus lebih dari 0 stk.' : 'Jumlah harus berupa bilangan bulat lebih dari 0 item.');
+      return;
+    }
+    if (newGiftCount === null) {
+      setError('Masukkan jumlah gift yang masih menunggu di inbox.');
+      return;
+    }
+    if (units > availableUnits) {
+      setError(`Jumlah melebihi stok storage yang bebas (${formatQty(availableUnits, stack)}).`);
+      return;
+    }
+    if (exceedsGiftInboxLimit) {
+      setError(`Inbox gift hanya dapat menampung ${MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman.`);
+      return;
+    }
+    setSaving(true);
+    const result = await recordEntry({
+      kind: 'gift_pending',
+      itemId: item.id,
+      accountId: account.id,
+      units,
+      sends: newGiftCount,
+    });
+    setSaving(false);
+    if (result.ok) onClose();
+    else setError(domainErrorText(result.errors));
+  }
+
+  function fillAvailable() {
+    if (!item) return;
+    setQty(stack !== null ? formatStkInput(availableUnits / stack) : String(availableUnits));
+  }
+
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Tandai Gift Belum Diambil"
+      subtitle={account ? `Pindahkan status stok ${account.name} dari storage ke gift tertunda.` : 'Akun gudang tidak tersedia.'}
+      testId="mark-gift-pending-modal"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={saving}>Batal</Button>
+          <Button
+            variant="primary"
+            type="submit"
+            form={formId}
+            icon="gift"
+            loading={saving}
+            disabled={!account || availableItems.length === 0 || exceedsAvailable || exceedsGiftInboxLimit}
+            data-testid="mark-gift-pending-submit"
+          >
+            Tandai Belum Diambil
+          </Button>
+        </>
+      }
+    >
+      <form id={formId} className="stack" onSubmit={submit} noValidate>
+        {!account || availableItems.length === 0 ? (
+          <InfoBox tone="info">Tidak ada stok storage bebas yang bisa ditandai sebagai gift tertunda.</InfoBox>
+        ) : (
+          <>
+            <Field label="Item" htmlFor="mark-gift-pending-item">
+              <select
+                id="mark-gift-pending-item"
+                className="select"
+                value={itemId ?? ''}
+                onChange={(event) => setItemId(event.target.value ? Number(event.target.value) : null)}
+                data-testid="mark-gift-pending-item"
+              >
+                {availableItems.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {itemDisplayName(entry, language)} · bebas {formatQty(getStockInfo(derived, account.id, entry.id).unreservedUnits, entry.stackSize)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <InfoBox tone="warn">
+              Ini untuk menyelaraskan stok yang sebelumnya dicatat keliru sebagai storage. Jumlah yang ditandai tidak akan tersedia untuk pesanan sampai gift diambil.
+            </InfoBox>
+            <InfoBox tone={exceedsGiftInboxLimit ? 'warn' : 'info'}>
+              Inbox {account.name}: {pendingSendsAtAccount}/{MAX_PENDING_GIFTS_PER_ACCOUNT} gift menunggu.
+            </InfoBox>
+            {stack === null ? (
+              <Field
+                label="Jumlah kiriman gift yang masih menunggu"
+                htmlFor="mark-gift-count"
+                hint="Ukuran stack belum diketahui, jadi jumlah kiriman perlu diisi terpisah."
+              >
+                <input
+                  id="mark-gift-count"
+                  className="input"
+                  type="number"
+                  min={1}
+                  step={1}
+                  inputMode="numeric"
+                  value={giftCount}
+                  onChange={(event) => setGiftCount(event.target.value)}
+                  data-testid="mark-gift-count"
+                />
+              </Field>
+            ) : units !== null ? (
+              <InfoBox tone={exceedsGiftInboxLimit ? 'warn' : 'info'}>
+                Jumlah ini akan memakai <b>{newGiftCount} slot inbox</b>.
+              </InfoBox>
+            ) : null}
+            <StkInput
+              id="mark-gift-pending-qty"
+              label="Jumlah yang masih ada di Gift"
+              value={qty}
+              onChange={setQty}
+              unit={stack !== null ? 'stk' : 'item'}
+              hint={stack !== null ? 'Jumlah kiriman gift dihitung otomatis dari jumlah stk.' : 'Ukuran stack belum diketahui, masukkan jumlah item bulat.'}
+              quick={[{ label: 'Semua stok bebas', onClick: fillAvailable }]}
+            />
+            {exceedsAvailable ? <InfoBox tone="warn">Jumlah melebihi stok storage yang bebas.</InfoBox> : null}
+            {exceedsGiftInboxLimit ? <InfoBox tone="warn">Jumlah ini akan melampaui batas 1.000 gift yang menunggu.</InfoBox> : null}
+          </>
+        )}
         <FormError message={error} />
       </form>
     </Modal>

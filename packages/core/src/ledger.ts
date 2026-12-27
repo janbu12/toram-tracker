@@ -1,4 +1,4 @@
-import { LIMITS, MAX_UNITS_PER_ENTRY } from './constants.js';
+import { LIMITS, MAX_PENDING_GIFTS_PER_ACCOUNT, MAX_UNITS_PER_ENTRY } from './constants.js';
 import { calculateSends, effectiveStackSize, isStackKnown } from './items.js';
 import { giftDayKey, giftDayWindow } from './time.js';
 import type {
@@ -41,6 +41,8 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 export const LEDGER_KIND_LABELS: Record<LedgerEntry['kind'], string> = {
   farming: 'Farming',
   transfer: 'Transfer',
+  gift_pending: 'Ditandai Gift',
+  gift_claim: 'Pengambilan Gift',
   delivery: 'Pengiriman',
   correction: 'Koreksi Stok',
   reversal: 'Pembatalan',
@@ -67,6 +69,8 @@ export function stockKey(accountId: UUID, itemId: number): string {
 
 const EMPTY_STOCK: StockInfo = {
   stockUnits: 0,
+  pendingGiftUnits: 0,
+  pendingGiftSends: 0,
   reservedUnits: 0,
   unreservedUnits: 0,
   reservedByOrder: {},
@@ -214,13 +218,47 @@ export function deriveState(input: DerivationInput, now: number): DerivedState {
     const key = stockKey(accountId, itemId);
     let info = stock.get(key);
     if (!info) {
-      info = { stockUnits: 0, reservedUnits: 0, unreservedUnits: 0, reservedByOrder: {} };
+      info = {
+        stockUnits: 0,
+        pendingGiftUnits: 0,
+        pendingGiftSends: 0,
+        reservedUnits: 0,
+        unreservedUnits: 0,
+        reservedByOrder: {},
+      };
       stock.set(key, info);
     }
     return info;
   };
 
   for (const entry of activeEntries) {
+    if (entry.kind === 'transfer' && entry.pendingGift) {
+      if (entry.fromAccountId) ensureStock(entry.fromAccountId, entry.itemId).stockUnits -= entry.units;
+      if (entry.toAccountId) {
+        const info = ensureStock(entry.toAccountId, entry.itemId);
+        info.pendingGiftUnits += entry.units;
+        info.pendingGiftSends += entry.sends;
+      }
+      continue;
+    }
+    if (entry.kind === 'gift_claim') {
+      if (entry.toAccountId) {
+        const info = ensureStock(entry.toAccountId, entry.itemId);
+        info.stockUnits += entry.units;
+        info.pendingGiftUnits -= entry.units;
+        info.pendingGiftSends -= entry.sends;
+      }
+      continue;
+    }
+    if (entry.kind === 'gift_pending') {
+      if (entry.fromAccountId) {
+        const info = ensureStock(entry.fromAccountId, entry.itemId);
+        info.stockUnits -= entry.units;
+        info.pendingGiftUnits += entry.units;
+        info.pendingGiftSends += entry.sends;
+      }
+      continue;
+    }
     if (entry.toAccountId) ensureStock(entry.toAccountId, entry.itemId).stockUnits += entry.units;
     if (entry.fromAccountId) ensureStock(entry.fromAccountId, entry.itemId).stockUnits -= entry.units;
   }
@@ -408,7 +446,7 @@ export function deriveState(input: DerivationInput, now: number): DerivedState {
   const totalStockByItem = new Map<number, number>();
   for (const [key, info] of stock) {
     const itemId = Number(key.slice(key.indexOf(':') + 1));
-    totalStockByItem.set(itemId, (totalStockByItem.get(itemId) ?? 0) + info.stockUnits);
+    totalStockByItem.set(itemId, (totalStockByItem.get(itemId) ?? 0) + info.stockUnits + info.pendingGiftUnits);
   }
 
   const targetProgress = new Map<UUID, number>();
@@ -462,7 +500,22 @@ export type EntryDraft =
       orderId: UUID | null;
       units: number;
       method: Jalur;
+      pendingGift?: boolean;
       note?: string;
+    }
+  | {
+      kind: 'gift_claim';
+      itemId: number;
+      accountId: UUID;
+      units: number;
+      sends: number;
+    }
+  | {
+      kind: 'gift_pending';
+      itemId: number;
+      accountId: UUID;
+      units: number;
+      sends: number;
     }
   | {
       kind: 'delivery';
@@ -496,6 +549,10 @@ function isValidUnits(value: number): boolean {
   return Number.isInteger(value) && value >= 1 && value <= MAX_UNITS_PER_ENTRY;
 }
 
+function giftCountFitsUnits(units: number, sends: number, stackSize: number | null): boolean {
+  return !isStackKnown(stackSize) || (units >= sends && units <= sends * stackSize);
+}
+
 function cleanNote(note: string | undefined, fallback = ''): string {
   return (note ?? fallback).trim().slice(0, LIMITS.ledgerNoteMax);
 }
@@ -521,7 +578,10 @@ export function buildLedgerEntry(
   // Farming & koreksi stok tidak butuh ukuran stack (jumlahnya dalam satuan
   // item); transfer & pengiriman membutuhkan ukuran stack untuk menghitung
   // jumlah kiriman.
-  const draftOrderId = draft.kind === 'correction' ? null : draft.orderId;
+  const draftOrderId =
+    draft.kind === 'correction' || draft.kind === 'gift_claim' || draft.kind === 'gift_pending'
+      ? null
+      : draft.orderId;
   const draftOrder = draftOrderId ? ctx.orders.find((o) => o.id === draftOrderId) : undefined;
   const stackSize = effectiveStackSize(item, draftOrder);
   const needsStackSize = draft.kind === 'transfer' || draft.kind === 'delivery';
@@ -683,6 +743,12 @@ export function buildLedgerEntry(
       if (to && to.role !== 'gudang') {
         errors.push(fail('TRANSFER_TARGET_ROLE', 'Transfer hanya bisa ditujukan ke akun gudang.'));
       }
+      if (draft.pendingGift && draft.method !== 'gift') {
+        errors.push(fail('PENDING_GIFT_METHOD', 'Gift yang belum diambil harus memakai jalur gift.'));
+      }
+      if (draft.pendingGift && draft.orderId) {
+        errors.push(fail('PENDING_GIFT_ORDER', 'Gift yang belum diambil tidak bisa ditautkan ke pesanan.'));
+      }
       if (from && to && from.id === to.id) {
         errors.push(fail('TRANSFER_SAME_ACCOUNT', 'Akun asal dan tujuan tidak boleh sama.'));
       }
@@ -699,22 +765,144 @@ export function buildLedgerEntry(
         } else if (checkOutflowAvailability(from, draft.itemId, draft.units, order?.id ?? null)) {
           const sendFields = computeSendFields(from, draft.units, draft.method);
           if (sendFields) {
+            const pendingSends = to
+              ? getStockInfo(derived, to.id, draft.itemId).pendingGiftSends
+              : 0;
+            if (draft.pendingGift && pendingSends + sendFields.sends > MAX_PENDING_GIFTS_PER_ACCOUNT) {
+              errors.push(
+                fail(
+                  'GIFT_INBOX_LIMIT',
+                  `Inbox gift ${to?.name ?? 'akun gudang'} akan melebihi batas ${MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman.`,
+                  { pendingSends, incomingSends: sendFields.sends, limit: MAX_PENDING_GIFTS_PER_ACCOUNT },
+                ),
+              );
+            }
+            if (errors.length === 0) {
+              entry = {
+                id,
+                createdAt: nowIso,
+                kind: 'transfer',
+                itemId: draft.itemId,
+                fromAccountId: from.id,
+                toAccountId: to?.id ?? draft.toAccountId,
+                orderId: order?.id ?? null,
+                units: draft.units,
+                sends: sendFields.sends,
+                quotaUsed: sendFields.quotaUsed,
+                method: draft.method,
+                ...(draft.pendingGift ? { pendingGift: true } : {}),
+                reversesId: null,
+                note: cleanNote(draft.note),
+              };
+            }
+          }
+        }
+      }
+      break;
+    }
+
+    case 'gift_claim': {
+      const account = requireAccount(draft.accountId, 'Akun gudang', 'ACCOUNT');
+      if (!isValidUnits(draft.units)) {
+        errors.push(fail('INVALID_UNITS', 'Jumlah gift yang diambil harus lebih dari 0.'));
+      }
+      if (!Number.isInteger(draft.sends) || draft.sends < 1) {
+        errors.push(fail('INVALID_GIFT_COUNT', 'Jumlah kiriman gift yang diambil harus lebih dari 0.'));
+      }
+      if (account && account.role !== 'gudang') {
+        errors.push(fail('GIFT_CLAIM_ACCOUNT_ROLE', 'Gift hanya bisa diambil ke akun gudang.'));
+      }
+      if (account && isValidUnits(draft.units) && Number.isInteger(draft.sends) && draft.sends > 0 && errors.length === 0) {
+        const pending = getStockInfo(derived, account.id, draft.itemId);
+        if (draft.units > pending.pendingGiftUnits || draft.sends > pending.pendingGiftSends) {
+          errors.push(
+            fail('INSUFFICIENT_PENDING_GIFT', `Gift tertunda tidak cukup untuk jumlah item/kiriman yang dipilih.`, {
+              pendingUnits: pending.pendingGiftUnits,
+              pendingSends: pending.pendingGiftSends,
+            }),
+          );
+        } else {
+          const remainingUnits = pending.pendingGiftUnits - draft.units;
+          const remainingSends = pending.pendingGiftSends - draft.sends;
+          if (
+            !giftCountFitsUnits(draft.units, draft.sends, stackSize) ||
+            (remainingSends === 0 && remainingUnits !== 0) ||
+            (remainingSends > 0 && !giftCountFitsUnits(remainingUnits, remainingSends, stackSize))
+          ) {
+            errors.push(
+              fail('GIFT_COUNT_MISMATCH', 'Jumlah item dan jumlah pesan gift tidak cocok dengan isi gift yang tersisa.'),
+            );
+          } else {
             entry = {
               id,
               createdAt: nowIso,
-              kind: 'transfer',
+              kind: 'gift_claim',
               itemId: draft.itemId,
-              fromAccountId: from.id,
-              toAccountId: to?.id ?? draft.toAccountId,
-              orderId: order?.id ?? null,
+              fromAccountId: null,
+              toAccountId: account.id,
+              orderId: null,
               units: draft.units,
-              sends: sendFields.sends,
-              quotaUsed: sendFields.quotaUsed,
-              method: draft.method,
+              sends: draft.sends,
+              quotaUsed: 0,
+              method: null,
               reversesId: null,
-              note: cleanNote(draft.note),
+              note: '',
             };
           }
+        }
+      }
+      break;
+    }
+
+    case 'gift_pending': {
+      const account = requireAccount(draft.accountId, 'Akun gudang', 'ACCOUNT');
+      if (!isValidUnits(draft.units)) {
+        errors.push(fail('INVALID_UNITS', 'Jumlah gift yang ditandai harus lebih dari 0.'));
+      }
+      if (!Number.isInteger(draft.sends) || draft.sends < 1) {
+        errors.push(fail('INVALID_GIFT_COUNT', 'Jumlah kiriman gift yang ditandai harus lebih dari 0.'));
+      }
+      if (account && account.role !== 'gudang') {
+        errors.push(fail('GIFT_PENDING_ACCOUNT_ROLE', 'Penandaan gift hanya berlaku untuk akun gudang.'));
+      }
+      if (account && isValidUnits(draft.units) && Number.isInteger(draft.sends) && draft.sends > 0 && errors.length === 0) {
+        if (!giftCountFitsUnits(draft.units, draft.sends, stackSize)) {
+          errors.push(
+            fail('GIFT_COUNT_MISMATCH', 'Jumlah item tidak cocok dengan jumlah kiriman gift (maksimal satu stack per gift).'),
+          );
+        }
+      }
+      if (account && isValidUnits(draft.units) && Number.isInteger(draft.sends) && draft.sends > 0 && errors.length === 0) {
+        const pendingSends = [...derived.stock.entries()]
+          .filter(([key]) => key.startsWith(`${account.id}:`))
+          .reduce((sum, [, info]) => sum + info.pendingGiftSends, 0);
+        if (pendingSends + draft.sends > MAX_PENDING_GIFTS_PER_ACCOUNT) {
+          errors.push(
+            fail('GIFT_INBOX_LIMIT', `Inbox gift ${account.name} akan melebihi batas ${MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman.`, {
+              pendingSends,
+              incomingSends: draft.sends,
+              limit: MAX_PENDING_GIFTS_PER_ACCOUNT,
+            }),
+          );
+        }
+      }
+      if (account && isValidUnits(draft.units) && Number.isInteger(draft.sends) && draft.sends > 0 && errors.length === 0) {
+        if (checkOutflowAvailability(account, draft.itemId, draft.units, null)) {
+          entry = {
+            id,
+            createdAt: nowIso,
+            kind: 'gift_pending',
+            itemId: draft.itemId,
+            fromAccountId: account.id,
+            toAccountId: account.id,
+            orderId: null,
+            units: draft.units,
+            sends: draft.sends,
+            quotaUsed: 0,
+            method: null,
+            reversesId: null,
+            note: 'Ditandai sebagai gift yang belum diambil',
+          };
         }
       }
       break;
@@ -864,9 +1052,11 @@ export function buildReversal(
   const negativeAccounts: string[] = [];
   for (const accountId of affectedAccounts) {
     const info = getStockInfo(derived, accountId, original.itemId);
-    if (info.stockUnits < 0) {
+    if (info.stockUnits < 0 || info.pendingGiftUnits < 0 || info.pendingGiftSends < 0) {
       const account = ctx.accounts.find((a) => a.id === accountId);
-      negativeAccounts.push(account?.name ?? accountId);
+      negativeAccounts.push(
+        `${account?.name ?? accountId}${info.pendingGiftUnits < 0 || info.pendingGiftSends < 0 ? ' (gift tertunda)' : ''}`,
+      );
     }
   }
   if (negativeAccounts.length > 0) {
@@ -907,7 +1097,14 @@ export function buildReversal(
 export interface AccountOverview {
   account: Account;
   quota: QuotaInfo;
-  stocks: Array<{ itemId: number; stockUnits: number; reservedUnits: number; unreservedUnits: number }>;
+  stocks: Array<{
+    itemId: number;
+    stockUnits: number;
+    pendingGiftUnits: number;
+    pendingGiftSends: number;
+    reservedUnits: number;
+    unreservedUnits: number;
+  }>;
   totalStockUnits: number;
 }
 
@@ -924,15 +1121,25 @@ export function buildAccountOverviews(
       if (key.slice(0, sep) !== account.id) continue;
       const itemId = Number(key.slice(sep + 1));
       if (!stackById.has(itemId)) continue;
-      if (info.stockUnits === 0 && info.reservedUnits === 0) continue;
+      if (
+        info.stockUnits === 0 &&
+        info.pendingGiftUnits === 0 &&
+        info.pendingGiftSends === 0 &&
+        info.reservedUnits === 0
+      ) continue;
       stocks.push({
         itemId,
         stockUnits: info.stockUnits,
+        pendingGiftUnits: info.pendingGiftUnits,
+        pendingGiftSends: info.pendingGiftSends,
         reservedUnits: info.reservedUnits,
         unreservedUnits: info.unreservedUnits,
       });
     }
-    stocks.sort((a, b) => b.stockUnits - a.stockUnits || a.itemId - b.itemId);
+    stocks.sort(
+      (a, b) =>
+        b.stockUnits + b.pendingGiftUnits - (a.stockUnits + a.pendingGiftUnits) || a.itemId - b.itemId,
+    );
     const quota = state.quotas.get(account.id) ?? {
       accountId: account.id,
       giftDayKey: '',
@@ -949,7 +1156,7 @@ export function buildAccountOverviews(
       account,
       quota,
       stocks,
-      totalStockUnits: stocks.reduce((sum, s) => sum + s.stockUnits, 0),
+      totalStockUnits: stocks.reduce((sum, s) => sum + s.stockUnits + s.pendingGiftUnits, 0),
     };
   });
 }

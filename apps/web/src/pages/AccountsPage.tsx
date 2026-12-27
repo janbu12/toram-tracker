@@ -8,13 +8,20 @@ import {
   formatWibDateTime,
   isTicketActive,
   itemDisplayName,
+  MAX_PENDING_GIFTS_PER_ACCOUNT,
 } from '@toram/core';
 import type { Account } from '@toram/core';
 import { Icon } from '../components/Icons.js';
 import { ItemAvatar } from '../components/ItemPicker.js';
 import { Badge, Button, ConfirmDialog, EmptyState, PageHeader, ProgressBar, domainErrorText } from '../components/ui.js';
 import { AccountFormModal } from '../components/modals/EntityModals.js';
-import { CorrectionModal, FarmingModal, TransferModal } from '../components/modals/RecordModals.js';
+import {
+  ClaimGiftModal,
+  CorrectionModal,
+  FarmingModal,
+  MarkGiftPendingModal,
+  TransferModal,
+} from '../components/modals/RecordModals.js';
 import { useAppStore } from '../store/appStore.js';
 
 type AccountFilter = 'aktif' | 'arsip';
@@ -42,6 +49,8 @@ export function AccountsPage() {
   const [formState, setFormState] = useState<{ account: Account | null } | null>(null);
   const [farmingPreset, setFarmingPreset] = useState<{ accountId?: string; itemId?: number | null } | null>(null);
   const [transferPreset, setTransferPreset] = useState<{ fromAccountId?: string; itemId?: number | null } | null>(null);
+  const [claimGiftPreset, setClaimGiftPreset] = useState<{ accountId: string; itemId?: number | null } | null>(null);
+  const [markGiftPreset, setMarkGiftPreset] = useState<{ accountId: string; itemId: number } | null>(null);
   const [correctionPreset, setCorrectionPreset] = useState<{ accountId?: string; itemId?: number | null } | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<{ account: Account; archive: boolean } | null>(null);
   const [archiving, setArchiving] = useState(false);
@@ -89,6 +98,7 @@ export function AccountsPage() {
     const ticketEnds = account.ticketActiveUntil ? Date.parse(account.ticketActiveUntil) : null;
     const ticketExpired = ticketEnds !== null && !Number.isNaN(ticketEnds) && ticketEnds <= now;
     const stocks = overview?.stocks ?? [];
+    const pendingGiftSends = stocks.reduce((sum, stock) => sum + stock.pendingGiftSends, 0);
     const quotaWarn = Boolean(quota && quota.used > quota.limit);
     const isFarming = account.role === 'farming';
 
@@ -137,6 +147,12 @@ export function AccountsPage() {
                       ? 'Akun farming: kumpulkan hasil farming lalu transfer ke gudang atau kirim ke pelanggan.'
                       : 'Akun gudang: menyimpan stok hasil transfer dan bisa mengirim pesanan.'}
             </div>
+            {!isFarming ? (
+              <div className="small muted" role="status" data-testid="account-gift-inbox-count">
+                Inbox gift: {pendingGiftSends}/{MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman menunggu · kapasitas tersisa{' '}
+                {MAX_PENDING_GIFTS_PER_ACCOUNT - pendingGiftSends}
+              </div>
+            ) : null}
           </div>
           <div className="row gap-xs">
             <Button
@@ -258,8 +274,11 @@ export function AccountsPage() {
                         <div className="strong wrap-anywhere">{displayName}</div>
                         <div className="small muted">
                           {stock.reservedUnits > 0
-                            ? `Dipesan ${formatQty(stock.reservedUnits, stack)} · bebas ${formatQty(stock.unreservedUnits, stack)}`
-                            : 'Stok bebas'}
+                            ? `Storage: ${formatQty(stock.stockUnits, stack)} · dipesan ${formatQty(stock.reservedUnits, stack)} · bebas ${formatQty(stock.unreservedUnits, stack)}`
+                            : `Storage: ${formatQty(stock.stockUnits, stack)}`}
+                          {stock.pendingGiftUnits > 0
+                            ? ` · Gift belum diambil: ${stock.pendingGiftSends} kiriman · ${formatQty(stock.pendingGiftUnits, stack)}`
+                            : ''}
                         </div>
                       </div>
                     </div>
@@ -267,6 +286,30 @@ export function AccountsPage() {
                       <span className="strong nowrap numeric">{formatQty(stock.stockUnits, stack)}</span>
                       {!archived ? (
                         <>
+                          {account.role === 'gudang' && stock.unreservedUnits > 0 ? (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon="gift"
+                              onClick={() => setMarkGiftPreset({ accountId: account.id, itemId: stock.itemId })}
+                              aria-label={`Tandai ${item ? displayName : 'item'} sebagai gift belum diambil`}
+                              data-testid="account-stock-mark-gift"
+                            >
+                              Tandai Gift
+                            </Button>
+                          ) : null}
+                          {stock.pendingGiftUnits > 0 ? (
+                            <Button
+                              size="sm"
+                              variant="soft"
+                              icon="gift"
+                              onClick={() => setClaimGiftPreset({ accountId: account.id, itemId: stock.itemId })}
+                              aria-label={`Ambil gift ${item ? displayName : 'item'} ke storage ${account.name}`}
+                              data-testid="account-stock-claim-gift"
+                            >
+                              Ambil
+                            </Button>
+                          ) : null}
                           {isFarming ? (
                             <Button
                               size="sm"
@@ -338,7 +381,7 @@ export function AccountsPage() {
     <div className="page">
       <PageHeader
         title="Akun"
-        subtitle="Akun farming dan gudang: peran, status 30-Day Ticket, stok per item, dan sisa kuota gift hari ini."
+        subtitle="Akun farming dan gudang: stok storage dan gift tertunda ditampilkan terpisah, bersama status tiket serta kuota gift."
         actions={
           <Button variant="primary" icon="plus" onClick={() => setFormState({ account: null })} data-testid="new-account">
             Tambah Akun
@@ -418,6 +461,20 @@ export function AccountsPage() {
           onClose={() => setTransferPreset(null)}
           initialFromAccountId={transferPreset.fromAccountId ?? null}
           initialItemId={transferPreset.itemId ?? null}
+        />
+      ) : null}
+      {claimGiftPreset ? (
+        <ClaimGiftModal
+          onClose={() => setClaimGiftPreset(null)}
+          initialAccountId={claimGiftPreset.accountId}
+          initialItemId={claimGiftPreset.itemId ?? null}
+        />
+      ) : null}
+      {markGiftPreset ? (
+        <MarkGiftPendingModal
+          onClose={() => setMarkGiftPreset(null)}
+          initialAccountId={markGiftPreset.accountId}
+          initialItemId={markGiftPreset.itemId}
         />
       ) : null}
       {correctionPreset ? (

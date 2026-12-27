@@ -1113,6 +1113,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const messages: Record<LedgerEntry['kind'], string> = {
           farming: `Farming tercatat: +${qty} ${name}.`,
           transfer: `Transfer tercatat: ${qty} ${name}.`,
+          gift_pending: `Stok ditandai sebagai gift belum diambil: ${qty} ${name}.`,
+          gift_claim: `Gift diambil ke storage: ${qty} ${name}.`,
           delivery: `Pengiriman tercatat: ${qty} ${name}.`,
           correction: `Koreksi stok tercatat: ${qty} ${name}.`,
           reversal: 'Pembatalan tercatat.',
@@ -1143,7 +1145,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await appendLedgerEntry(db, built.value);
       commitData({ ledger: [...get().ledger, built.value], now });
       await enqueueForSync(upsertMutation('ledger', built.value.id, built.value));
-      get().toast('Transaksi dibatalkan. Stok, kuota, dan sisa pesanan sudah dipulihkan.', 'success');
+      get().toast('Transaksi dibatalkan. Stok, kuota, kapasitas inbox gift, dan sisa pesanan sudah dipulihkan.', 'success');
       return ok(built.value);
     },
 

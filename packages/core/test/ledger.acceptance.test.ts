@@ -586,4 +586,172 @@ describe('Aturan stok dan alokasi', () => {
       expect(result.value.entry.note).toBe('catatan');
     }
   });
+
+  it('membedakan gift yang belum diambil dari stok storage dan mengklaimnya sebagian', () => {
+    const { world } = setupTwoOrders();
+    record(world, { kind: 'farming', itemId: 1001, accountId: 'acc-farm', orderId: null, units: stk(200) }, { now: T0 });
+    record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(80),
+        method: 'gift',
+        pendingGift: true,
+      },
+      { now: T0 + 1000 },
+    );
+
+    let state = derive(world, T0 + 1000);
+    expect(getStockInfo(state, 'acc-farm', 1001).stockUnits).toBe(stk(120));
+    expect(getStockInfo(state, 'acc-wh', 1001)).toMatchObject({
+      stockUnits: 0,
+      pendingGiftUnits: stk(80),
+      pendingGiftSends: 80,
+    });
+    expect(state.quotas.get('acc-farm')?.used).toBe(80);
+    expect(getAvailableUnits(state, 'acc-wh', 1001, null)).toBe(0);
+    expect(totalStockForItem(state, 1001)).toBe(stk(200));
+
+    record(world, { kind: 'gift_claim', itemId: 1001, accountId: 'acc-wh', units: stk(30), sends: 30 }, { now: T0 + 2000 });
+    state = derive(world, T0 + 2000);
+    expect(getStockInfo(state, 'acc-wh', 1001)).toMatchObject({
+      stockUnits: stk(30),
+      pendingGiftUnits: stk(50),
+      pendingGiftSends: 50,
+      unreservedUnits: stk(30),
+    });
+    expect(totalStockForItem(state, 1001)).toBe(stk(200));
+
+    const mismatchedClaim = record(
+      world,
+      { kind: 'gift_claim', itemId: 1001, accountId: 'acc-wh', units: 1, sends: 1 },
+      { now: T0 + 2500, expectFailure: true },
+    );
+    expect(mismatchedClaim.ok).toBe(false);
+    if (!mismatchedClaim.ok) expect(mismatchedClaim.errors[0]?.code).toBe('GIFT_COUNT_MISMATCH');
+
+    const tooMuch = record(
+      world,
+      { kind: 'gift_claim', itemId: 1001, accountId: 'acc-wh', units: stk(51), sends: 51 },
+      { now: T0 + 3000, expectFailure: true },
+    );
+    expect(tooMuch.ok).toBe(false);
+    if (!tooMuch.ok) expect(tooMuch.errors[0]?.code).toBe('INSUFFICIENT_PENDING_GIFT');
+  });
+
+  it('tidak mengizinkan pembatalan klaim bila stok hasil klaim sudah dipakai', () => {
+    const { world } = setupTwoOrders();
+    record(world, { kind: 'farming', itemId: 1001, accountId: 'acc-farm', orderId: null, units: stk(50) }, { now: T0 });
+    const gift = record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(50),
+        method: 'gift',
+        pendingGift: true,
+      },
+      { now: T0 + 1000 },
+    ).entry!;
+    const claim = record(world, { kind: 'gift_claim', itemId: 1001, accountId: 'acc-wh', units: stk(50), sends: 50 }, { now: T0 + 2000 }).entry!;
+    record(
+      world,
+      { kind: 'delivery', itemId: 1001, fromAccountId: 'acc-wh', orderId: 'order-a', units: stk(50), method: 'gift' },
+      { now: T0 + 3000 },
+    );
+
+    const reversal = buildReversal(gift.id, contextOf(world), T0 + 4000, uid('reversal'));
+    expect(reversal.ok).toBe(false);
+
+    const claimReversal = buildReversal(claim.id, contextOf(world), T0 + 4000, uid('reversal'));
+    expect(claimReversal.ok).toBe(false);
+  });
+
+  it('bisa menandai stok storage lama sebagai gift tertunda tanpa mengubah total kepemilikan', () => {
+    const { world } = setupTwoOrders();
+    record(world, { kind: 'farming', itemId: 1001, accountId: 'acc-farm', orderId: null, units: stk(100) }, { now: T0 });
+    record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(100),
+        method: 'trade',
+      },
+      { now: T0 + 1000 },
+    );
+    record(world, { kind: 'gift_pending', itemId: 1001, accountId: 'acc-wh', units: stk(40), sends: 40 }, { now: T0 + 2000 });
+
+    const state = derive(world, T0 + 2000);
+    expect(getStockInfo(state, 'acc-wh', 1001)).toMatchObject({
+      stockUnits: stk(60),
+      pendingGiftUnits: stk(40),
+      pendingGiftSends: 40,
+      unreservedUnits: stk(60),
+    });
+    expect(totalStockForItem(state, 1001)).toBe(stk(100));
+  });
+
+  it('membatasi inbox gudang hingga 1000 kiriman gift yang masih menunggu', () => {
+    const { world } = setupTwoOrders();
+    record(world, { kind: 'farming', itemId: 1001, accountId: 'acc-farm', orderId: null, units: stk(1001) }, { now: T0 });
+    record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(1000),
+        method: 'gift',
+        pendingGift: true,
+      },
+      { now: T0 + 1000 },
+    );
+    const blocked = record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(1),
+        method: 'gift',
+        pendingGift: true,
+      },
+      { now: T0 + 2000, expectFailure: true },
+    );
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) expect(blocked.errors[0]?.code).toBe('GIFT_INBOX_LIMIT');
+
+    record(world, { kind: 'gift_claim', itemId: 1001, accountId: 'acc-wh', units: stk(1), sends: 1 }, { now: T0 + 3000 });
+    expect(getStockInfo(derive(world, T0 + 3000), 'acc-wh', 1001).pendingGiftSends).toBe(999);
+    record(
+      world,
+      {
+        kind: 'transfer',
+        itemId: 1001,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(1),
+        method: 'gift',
+        pendingGift: true,
+      },
+      { now: T0 + 4000 },
+    );
+    expect(getStockInfo(derive(world, T0 + 4000), 'acc-wh', 1001).pendingGiftSends).toBe(1000);
+  });
 });

@@ -13,6 +13,8 @@ const FILTERS: Array<{ value: HistoryFilter; label: string }> = [
   { value: 'semua', label: 'Semua' },
   { value: 'farming', label: 'Farming' },
   { value: 'transfer', label: 'Transfer' },
+  { value: 'gift_pending', label: 'Tandai Gift' },
+  { value: 'gift_claim', label: 'Pengambilan Gift' },
   { value: 'delivery', label: 'Pengiriman' },
   { value: 'correction', label: 'Koreksi' },
   { value: 'reversal', label: 'Pembatalan' },
@@ -45,6 +47,8 @@ export function HistoryPage() {
       semua: ledger.length,
       farming: 0,
       transfer: 0,
+      gift_pending: 0,
+      gift_claim: 0,
       delivery: 0,
       correction: 0,
       reversal: 0,
@@ -103,14 +107,14 @@ export function HistoryPage() {
     <div className="page">
       <PageHeader
         title="Histori"
-        subtitle="Semua farming, transfer, pengiriman, koreksi stok, dan pembatalan tercatat permanen dengan waktu, akun, dan pesanan terkait."
+        subtitle="Semua farming, transfer, status gift, pengiriman, koreksi stok, dan pembatalan tercatat permanen."
       />
 
       {ledger.length === 0 ? (
         <EmptyState
           icon="history"
           title="Belum ada histori"
-          description="Setiap transaksi yang kamu catat — farming, transfer, pengiriman, koreksi stok, dan pembatalan — akan muncul di sini secara permanen. Histori tidak pernah dihapus; kesalahan input dibatalkan dengan mencatat entri pembalik."
+          description="Setiap transaksi yang kamu catat — farming, transfer, status gift, pengiriman, koreksi stok, dan pembatalan — akan muncul di sini secara permanen. Histori tidak pernah dihapus; kesalahan input dibatalkan dengan mencatat entri pembalik."
           action={
             <Link to="/" className="btn btn-primary">
               Mulai dari Beranda

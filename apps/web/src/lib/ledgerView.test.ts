@@ -211,10 +211,46 @@ describe('describeLedgerEntry', () => {
     expect(orphanRevView.flow).toBe('Pembatalan transaksi');
   });
 
+  it('menjelaskan gift tertunda, pengambilan gift, dan penandaan stok lama', () => {
+    const { viewCtx, record } = setup();
+    record({ kind: 'farming', itemId: 1, accountId: 'acc-farm', orderId: null, units: stk(4) }, T0, 'e-farm');
+    const sent = record(
+      {
+        kind: 'transfer',
+        itemId: 1,
+        fromAccountId: 'acc-farm',
+        toAccountId: 'acc-wh',
+        orderId: null,
+        units: stk(2),
+        method: 'gift',
+        pendingGift: true,
+      },
+      T0 + 1_000,
+      'e-pending',
+    );
+    expect(describeLedgerEntry(sent, viewCtx()).flow).toBe('2 stk: Farmer 1 → Gudang · Gift · menunggu di Gift');
+
+    const claim = record(
+      { kind: 'gift_claim', itemId: 1, accountId: 'acc-wh', units: stk(1), sends: 1 },
+      T0 + 2_000,
+      'e-claim',
+    );
+    expect(describeLedgerEntry(claim, viewCtx()).flow).toBe('1 stk: Gift → storage Gudang');
+
+    const marked = record(
+      { kind: 'gift_pending', itemId: 1, accountId: 'acc-wh', units: stk(1), sends: 1 },
+      T0 + 3_000,
+      'e-marked',
+    );
+    expect(describeLedgerEntry(marked, viewCtx()).flow).toBe('1 stk: Storage → gift tertunda Gudang');
+  });
+
   it('memetakan setiap jenis entri ke warna yang konsisten', () => {
     expect(KIND_TONES).toEqual({
       farming: 'teal',
       transfer: 'violet',
+      gift_pending: 'amber',
+      gift_claim: 'teal',
       delivery: 'blue',
       correction: 'amber',
       reversal: 'red',

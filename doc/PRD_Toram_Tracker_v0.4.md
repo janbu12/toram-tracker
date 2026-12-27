@@ -64,11 +64,11 @@ Pilih akun dan item, lalu isi jumlah yang didapat. Stok akun dan progres target 
 
 ### 5. Catat pengiriman dan transfer
 
-Tombol cepat: +1 gift, +10 gift, +1 trade (4 stk), atau jumlah bebas. Transfer dari akun farming ke gudang bisa lewat gift atau trade, dipilih saat mencatat. Hanya gift yang memakai kuota. Kesalahan input bisa dibatalkan.
+Tombol cepat: +1 gift, +10 gift, +1 trade (4 stk), atau jumlah bebas. Transfer dari akun farming ke gudang bisa lewat gift atau trade, dipilih saat mencatat. Hanya gift yang memakai kuota harian pengirim. Inbox tiap akun gudang dapat menampung maksimal 1.000 kiriman gift yang belum diambil; batas ini tidak reset berkala, tetapi kapasitas terbuka kembali saat gift diambil. Jika ukuran stack item diketahui, aplikasi menghitung jumlah kiriman gift dari jumlah item; jumlah kiriman hanya perlu diisi manual jika ukuran stack belum tersedia. Gift tertunda tercatat terpisah dari stok storage dan baru bisa dipakai setelah diambil. Stok lama yang terlanjur dicatat sebagai storage bisa ditandai sebagai gift tertunda. Kesalahan input bisa dibatalkan selama tidak membuat saldo stok atau gift tertunda menjadi negatif.
 
 ### 6. Histori
 
-Semua farming, transfer, pengiriman, dan koreksi tersimpan dengan waktu, akun, dan pesanan terkait. Ada ringkasan per pelanggan yang bisa disalin sebagai bukti, misalnya “Pesanan 500 stk, terkirim 320, sisa 180”.
+Semua farming, transfer, perubahan status gift, pengambilan gift, pengiriman, dan koreksi tersimpan dengan waktu, akun, dan pesanan terkait. Ada ringkasan per pelanggan yang bisa disalin sebagai bukti, misalnya “Pesanan 500 stk, terkirim 320, sisa 180”.
 
 ### 7. Usulan item (baru dan perubahan)
 
@@ -152,6 +152,7 @@ Setiap usulan yang berhasil terkirim, dari halaman mana pun, memunculkan toast: 
 - Stok yang sudah dialokasikan ke satu pesanan tidak boleh dipakai pesanan lain.
 - “Hari gift” berganti pukul 03.00 WIB. Kiriman pukul 02.59 masuk kuota hari sebelumnya.
 - Kuota habis memunculkan peringatan, bukan memblokir pencatatan.
+- Inbox akun gudang dibatasi hingga 1.000 kiriman gift yang masih menunggu; pengambilan membebaskan kapasitas tanpa reset berkala.
 - Histori tidak dihapus. Pembatalan dicatat sebagai entri pembalik.
 
 ## Alur utama
@@ -256,6 +257,8 @@ Data awal disusun dari data Toram Nexus yang digabung dengan database item sebel
 - Pesanan 500 stk dengan kiriman 100 menampilkan sisa 400.
 - Akun tanpa tiket yang sudah mengirim 100 gift menampilkan sisa kuota 0, lalu kembali 100 setelah 03.00 WIB.
 - Transfer farming ke gudang tidak mengubah total stok semua akun.
+- Gift yang belum diambil ditampilkan terpisah, tidak ikut stok storage yang bisa dipakai untuk pesanan, dan masuk ke storage setelah dicatat diambil.
+- Inbox satu akun gudang tidak menerima lebih dari 1.000 kiriman gift tertunda; pengambilan gift membebaskan kapasitas tanpa reset harian.
 - Undo mengembalikan stok, kuota, dan sisa pesanan.
 - Catatan yang dibuat di HP muncul di laptop setelah keduanya online.
 - Catatan yang dibuat offline terkirim tepat satu kali saat online lagi.

@@ -12,6 +12,9 @@ export const DEFAULT_SETTINGS: { language: 'id' | 'en' } = {
 /** 3 menit: batas sinyal terakhir agar pengguna dihitung "aktif sekarang". */
 export const PRESENCE_WINDOW_MS = 3 * 60 * 1000;
 
+/** Maksimum pesan gift yang masih menunggu di inbox satu akun gudang. */
+export const MAX_PENDING_GIFTS_PER_ACCOUNT = 1000;
+
 export const DEFAULT_GAME_SETTINGS = {
   giftLimitPerDay: 100,
   giftResetTime: '03:00',
