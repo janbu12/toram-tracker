@@ -116,6 +116,7 @@ export interface LedgerEntry {
  */
 export interface Settings {
   language: Language;
+  favoriteItemIds?: number[];
 }
 
 export interface StockTarget {

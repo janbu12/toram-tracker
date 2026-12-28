@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { browseItems, displayItemType, formatWibDateTime, itemAltName, itemDisplayName } from '@toram/core';
-import type { ItemSubmission, LocalItem, SubmissionStatus } from '@toram/core';
+import { browseItems, displayItemType, formatWibDateTime, itemAltName, itemDisplayName, sortItems } from '@toram/core';
+import type { ItemSort, ItemSubmission, LocalItem, SubmissionStatus } from '@toram/core';
 import { HeldLegacyPanel } from '../components/HeldLegacyPanel.js';
 import { Icon } from '../components/Icons.js';
 import { ItemAvatar, ItemMeta, OriginBadge, StackBadge } from '../components/ItemPicker.js';
@@ -45,13 +45,15 @@ function buildPageNumbers(current: number, total: number): Array<number | 'ellip
 }
 
 type StackFilter = 'all' | 'with_stack' | 'without_stack';
-
 export function ItemsPage() {
   const items = useAppStore((s) => s.items);
   const submissions = useAppStore((s) => s.submissions);
   const auth = useAppStore((s) => s.auth);
   const isAdmin = auth.authenticated && auth.user?.role === 'admin';
   const language = useAppStore((s) => s.settings.language);
+  const favoriteItemIds = useAppStore((s) => s.settings.favoriteItemIds);
+  const toggleFavoriteItem = useAppStore((s) => s.toggleFavoriteItem);
+  const favoriteSet = useMemo(() => new Set(favoriteItemIds ?? []), [favoriteItemIds]);
   const syncCatalog = useAppStore((s) => s.syncCatalog);
   const refreshMySubmissions = useAppStore((s) => s.refreshMySubmissions);
   const cancelSubmission = useAppStore((s) => s.cancelSubmission);
@@ -61,7 +63,9 @@ export function ItemsPage() {
 
   const [query, setQuery] = useState('');
   const [stackFilter, setStackFilter] = useState<StackFilter>('all');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [typeFilter, setTypeFilter] = useState<string>('all');
+  const [sort, setSort] = useState<ItemSort>('default');
   const [pageSize, setPageSize] = useState<number>(() => readInitialPageSize());
   const [page, setPage] = useState(1);
 
@@ -84,24 +88,40 @@ export function ItemsPage() {
   const stackCounts = useMemo(() => {
     let total = 0;
     let withoutStack = 0;
+    let favorites = 0;
     for (const item of items) {
       if (item.active === false) continue;
       total += 1;
       if (item.stackSize === null) withoutStack += 1;
+      if (favoriteSet.has(item.id)) favorites += 1;
     }
-    return { total, withStack: total - withoutStack, withoutStack };
-  }, [items]);
+    return { total, withStack: total - withoutStack, withoutStack, favorites };
+  }, [items, favoriteSet]);
 
   const allMatches = useMemo(
-    () => browseItems(items, query, { language, stackFilter, type: typeFilter }),
-    [items, query, language, stackFilter, typeFilter],
+    () =>
+      browseItems(items, query, {
+        language,
+        stackFilter,
+        type: typeFilter,
+        favoriteIds: favoriteItemIds,
+        favoritesOnly,
+      }),
+    [items, query, language, stackFilter, typeFilter, favoriteItemIds, favoritesOnly],
   );
 
-  const totalMatches = allMatches.length;
+  const sortedMatches = useMemo(() => {
+    return sortItems(allMatches, sort, language);
+  }, [allMatches, language, sort]);
+
+  const totalMatches = sortedMatches.length;
   const totalPages = Math.max(1, Math.ceil(totalMatches / pageSize));
   const safePage = Math.min(page, totalPages);
   const startIndex = (safePage - 1) * pageSize;
-  const results = useMemo(() => allMatches.slice(startIndex, startIndex + pageSize), [allMatches, startIndex, pageSize]);
+  const results = useMemo(
+    () => sortedMatches.slice(startIndex, startIndex + pageSize),
+    [sortedMatches, startIndex, pageSize],
+  );
   const endIndex = Math.min(startIndex + results.length, totalMatches);
   const trimmedQuery = query.trim();
 
@@ -176,7 +196,7 @@ export function ItemsPage() {
   return (
     <div className="page">
       <PageHeader
-        title="Item"
+        title="Database Item"
         subtitle={
           isAdmin
             ? 'Jelajahi database item dua bahasa (Inggris & Indonesia). Pengajuan usulan hanya tersedia untuk pemain.'
@@ -250,6 +270,20 @@ export function ItemsPage() {
             >
               Tanpa stack <span className="count">{stackCounts.withoutStack.toLocaleString('id-ID')}</span>
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={favoritesOnly}
+              className={`chip${favoritesOnly ? ' active' : ''}`}
+              onClick={() => {
+                setFavoritesOnly((prev) => !prev);
+                setPage(1);
+              }}
+              data-testid="item-filter-favorites"
+            >
+              <Icon name="star" size={13} filled={favoritesOnly} />
+              Favorit <span className="count">{stackCounts.favorites.toLocaleString('id-ID')}</span>
+            </button>
           </div>
 
           <div className="catalog-selects">
@@ -287,6 +321,27 @@ export function ItemsPage() {
                 ))}
               </select>
             </label>
+
+            <label className="inline-select-label" htmlFor="item-sort">
+              <span>Urutkan</span>
+              <select
+                id="item-sort"
+                className="select select-compact"
+                value={sort}
+                onChange={(event) => {
+                  setSort(event.target.value as ItemSort);
+                  setPage(1);
+                }}
+                data-testid="item-sort"
+              >
+                <option value="default">Relevansi / default</option>
+                <option value="name-asc">Nama A–Z</option>
+                <option value="name-desc">Nama Z–A</option>
+                <option value="id-asc">ID terkecil</option>
+                <option value="id-desc">ID terbesar</option>
+                <option value="type-asc">Tipe A–Z</option>
+              </select>
+            </label>
           </div>
         </div>
 
@@ -306,13 +361,14 @@ export function ItemsPage() {
               </>
             )}
           </div>
-          {trimmedQuery || stackFilter !== 'all' || typeFilter !== 'all' ? (
+          {trimmedQuery || stackFilter !== 'all' || typeFilter !== 'all' || favoritesOnly ? (
             <button
               type="button"
               className="link-btn small"
               onClick={() => {
                 setQuery('');
                 setStackFilter('all');
+                setFavoritesOnly(false);
                 setTypeFilter('all');
                 setPage(1);
               }}
@@ -356,6 +412,7 @@ export function ItemsPage() {
                   onClick={() => {
                     setQuery('');
                     setStackFilter('all');
+                    setFavoritesOnly(false);
                     setTypeFilter('all');
                     setPage(1);
                   }}
@@ -381,40 +438,48 @@ export function ItemsPage() {
           <div className="list">
             {results.map((item) => {
               const alt = itemAltName(item, language);
+              const name = itemDisplayName(item, language);
+              const isFav = favoriteSet.has(item.id);
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  className="list-row clickable"
-                  style={{
-                    width: '100%',
-                    borderTop: 'none',
-                    borderLeft: 'none',
-                    borderRight: 'none',
-                    textAlign: 'left',
-                    font: 'inherit',
-                    cursor: 'pointer',
-                  }}
-                  onClick={() => setDetailItemId(item.id)}
+                  className="list-row clickable item-catalog-row"
                   data-testid="item-row"
                   data-item-id={item.id}
                 >
-                  <ItemAvatar name={itemDisplayName(item, language)} origin={item.origin} />
-                  <span className="row-main">
-                    <span className="row-title">
-                      <span>{itemDisplayName(item, language)}</span>
-                      <OriginBadge origin={item.origin} />
-                      <StackBadge stackSize={item.stackSize} />
-                    </span>
-                    {alt ? (
-                      <span className="row-sub small muted" style={{ display: 'block' }}>
-                        {alt}
+                  <button
+                    type="button"
+                    className="item-row-main"
+                    onClick={() => setDetailItemId(item.id)}
+                  >
+                    <ItemAvatar name={name} origin={item.origin} />
+                    <span className="row-main">
+                      <span className="row-title">
+                        <span>{name}</span>
+                        <OriginBadge origin={item.origin} />
+                        <StackBadge stackSize={item.stackSize} />
                       </span>
-                    ) : null}
-                    <ItemMeta item={item} />
-                  </span>
-                  <Icon name="chevronRight" size={16} style={{ color: 'var(--faint)', flex: 'none' }} />
-                </button>
+                      {alt ? (
+                        <span className="row-sub small muted" style={{ display: 'block' }}>
+                          {alt}
+                        </span>
+                      ) : null}
+                      <ItemMeta item={item} />
+                    </span>
+                    <Icon name="chevronRight" size={16} style={{ color: 'var(--faint)', flex: 'none' }} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`fav-btn${isFav ? ' active' : ''}`}
+                    onClick={() => void toggleFavoriteItem(item.id)}
+                    aria-label={isFav ? `Hapus ${name} dari favorit` : `Favoritkan ${name}`}
+                    aria-pressed={isFav}
+                    title={isFav ? 'Hapus dari favorit' : 'Favoritkan agar muncul paling atas di pencarian'}
+                    data-testid="item-fav-toggle"
+                  >
+                    <Icon name="star" size={17} filled={isFav} />
+                  </button>
+                </div>
               );
             })}
           </div>

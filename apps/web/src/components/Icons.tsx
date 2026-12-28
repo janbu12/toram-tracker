@@ -7,6 +7,7 @@ export type IconName =
   | 'accounts'
   | 'history'
   | 'package'
+  | 'database'
   | 'settings'
   | 'shield'
   | 'plus'
@@ -48,7 +49,8 @@ export type IconName =
   | 'sliders'
   | 'image'
   | 'link'
-  | 'clock';
+  | 'clock'
+  | 'star';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -93,6 +95,13 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
       <path d="m3.3 7 8.7 5 8.7-5" />
       <path d="M12 22V12" />
+    </>
+  ),
+  database: (
+    <>
+      <ellipse cx="12" cy="5" rx="9" ry="3" />
+      <path d="M3 5v14a9 3 0 0 0 18 0V5" />
+      <path d="M3 12a9 3 0 0 0 18 0" />
     </>
   ),
   settings: (
@@ -365,15 +374,25 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  star: (
+    <>
+      <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+    </>
+  ),
 };
 
-export function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & Omit<SVGProps<SVGSVGElement>, 'name'>) {
+export function Icon({
+  name,
+  size = 20,
+  filled = false,
+  ...rest
+}: { name: IconName; size?: number; filled?: boolean } & Omit<SVGProps<SVGSVGElement>, 'name'>) {
   return (
     <svg
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill="none"
+      fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"
       strokeWidth={1.8}
       strokeLinecap="round"

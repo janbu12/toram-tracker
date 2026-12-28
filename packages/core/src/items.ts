@@ -137,25 +137,35 @@ function normalizeText(value: string): string {
     .trim();
 }
 
+function toFavoriteSet(favoriteIds?: ReadonlySet<number> | readonly number[]): ReadonlySet<number> {
+  if (!favoriteIds) return new Set();
+  return favoriteIds instanceof Set ? favoriteIds : new Set(favoriteIds);
+}
+
 /**
  * Cari item berdasarkan nama. Nama item Toram tidak unik, jadi semua hasil
  * dikembalikan bersama tipe & sumbernya agar bisa dibedakan.
+ * Item favorit selalu diprioritaskan paling atas di antara hasil yang cocok.
  */
 export function searchItems<T extends SearchableItem>(
   items: readonly T[],
   query: string,
   limit = 60,
   language: 'id' | 'en' = 'id',
+  favoriteIds?: ReadonlySet<number> | readonly number[],
 ): T[] {
   const q = normalizeText(query);
+  const favs = toFavoriteSet(favoriteIds);
   const usable = items.filter((item) => item.active !== false);
   if (!q) {
-    // Tanpa kata kunci: tampilkan item komunitas (non-seed) lebih dulu.
+    // Tanpa kata kunci: tampilkan item favorit & item komunitas (non-seed) lebih dulu.
     return [...usable]
-      .filter((i) => i.origin !== 'seed')
+      .filter((i) => favs.has(i.id) || i.origin !== 'seed')
       .sort(
         (a, b) =>
-          itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), 'id') || a.id - b.id,
+          Number(favs.has(b.id)) - Number(favs.has(a.id)) ||
+          itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), 'id') ||
+          a.id - b.id,
       )
       .slice(0, limit);
   }
@@ -176,6 +186,8 @@ export function searchItems<T extends SearchableItem>(
     scored.push({ item, score });
   }
   scored.sort((a, b) => {
+    const byFav = Number(favs.has(b.item.id)) - Number(favs.has(a.item.id));
+    if (byFav !== 0) return byFav;
     if (a.score !== b.score) return a.score - b.score;
     const byName = itemDisplayName(a.item, language).localeCompare(itemDisplayName(b.item, language), 'id');
     if (byName !== 0) return byName;
@@ -192,6 +204,33 @@ export interface BrowseItemsOptions {
   language?: 'id' | 'en';
   stackFilter?: 'all' | 'with_stack' | 'without_stack';
   type?: string;
+  favoriteIds?: ReadonlySet<number> | readonly number[];
+  favoritesOnly?: boolean;
+}
+
+export type ItemSort = 'default' | 'name-asc' | 'name-desc' | 'id-asc' | 'id-desc' | 'type-asc';
+
+/** Urutkan hasil katalog tanpa mengubah urutan relevansi default pencarian. */
+export function sortItems<T extends SearchableItem>(
+  items: readonly T[],
+  sort: ItemSort,
+  language: 'id' | 'en' = 'id',
+): T[] {
+  if (sort === 'default') return [...items];
+  const locale = language === 'id' ? 'id' : 'en';
+  return [...items].sort((a, b) => {
+    if (sort === 'id-asc') return a.id - b.id;
+    if (sort === 'id-desc') return b.id - a.id;
+    if (sort === 'type-asc') {
+      return (
+        a.type.localeCompare(b.type, locale) ||
+        itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), locale) ||
+        a.id - b.id
+      );
+    }
+    const byName = itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), locale);
+    return (sort === 'name-desc' ? -byName : byName) || a.id - b.id;
+  });
 }
 
 /**
@@ -206,10 +245,13 @@ export function browseItems<T extends SearchableItem>(
   const language = options.language ?? 'id';
   const stackFilter = options.stackFilter ?? 'all';
   const typeFilter = options.type && options.type !== 'all' ? options.type : null;
+  const favs = toFavoriteSet(options.favoriteIds);
+  const favoritesOnly = options.favoritesOnly ?? false;
   const q = normalizeText(query);
 
   const filtered = items.filter((item) => {
     if (item.active === false) return false;
+    if (favoritesOnly && !favs.has(item.id)) return false;
     if (stackFilter === 'with_stack' && item.stackSize === null) return false;
     if (stackFilter === 'without_stack' && item.stackSize !== null) return false;
     if (typeFilter && item.type !== typeFilter) return false;
@@ -219,6 +261,8 @@ export function browseItems<T extends SearchableItem>(
   if (!q) {
     const originRank = (o: T['origin']): number => (o === 'community' ? 0 : o === 'private' ? 1 : 2);
     return filtered.sort((a, b) => {
+      const byFav = Number(favs.has(b.id)) - Number(favs.has(a.id));
+      if (byFav !== 0) return byFav;
       if (a.origin !== b.origin) return originRank(a.origin) - originRank(b.origin);
       const byName = itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), 'id');
       if (byName !== 0) return byName;
@@ -226,7 +270,7 @@ export function browseItems<T extends SearchableItem>(
     });
   }
 
-  return searchItems(filtered, query, filtered.length, language);
+  return searchItems(filtered, query, filtered.length, language, favs);
 }
 
 /** Item dengan nama mirip (untuk peringatan usulan ganda; cocok dua bahasa). */

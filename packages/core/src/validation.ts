@@ -41,6 +41,7 @@ export const itemSourceSchema = z.object({
 
 export const settingsSchema: z.ZodType<Settings> = z.object({
   language: z.enum(['id', 'en']).default('id'),
+  favoriteItemIds: z.array(z.number().int().positive()).optional(),
 });
 
 export const accountSchema: z.ZodType<Account> = z.object({

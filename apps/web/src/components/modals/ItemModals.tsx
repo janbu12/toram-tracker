@@ -53,6 +53,9 @@ export function ItemDetailModal({
 }) {
   const item = useAppStore((s) => s.items.find((candidate) => candidate.id === itemId)) ?? null;
   const language = useAppStore((s) => s.settings.language);
+  const favoriteItemIds = useAppStore((s) => s.settings.favoriteItemIds);
+  const toggleFavoriteItem = useAppStore((s) => s.toggleFavoriteItem);
+  const isFavorite = Boolean(item && favoriteItemIds?.includes(item.id));
 
   if (!item) {
     return (
@@ -97,6 +100,15 @@ export function ItemDetailModal({
         <>
           <Button variant="ghost" onClick={onClose}>
             Tutup
+          </Button>
+          <Button
+            variant={isFavorite ? 'soft' : 'secondary'}
+            icon="star"
+            onClick={() => void toggleFavoriteItem(item.id)}
+            aria-pressed={isFavorite}
+            data-testid="item-detail-fav"
+          >
+            {isFavorite ? 'Difavoritkan' : 'Favoritkan'}
           </Button>
           {onSuggestChange ? (
             <Button variant="secondary" icon="upload" onClick={() => onSuggestChange(item)} data-testid="item-detail-suggest">

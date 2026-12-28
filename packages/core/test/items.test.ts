@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  browseItems,
   calculateSends,
   createPrivateLocalItem,
   findSimilarItems,
@@ -236,8 +237,25 @@ describe('pencarian & tampilan item', () => {
     expect(rare.map((i) => i.id)).toEqual([-1]);
   });
 
-  it('tanpa kata kunci menampilkan item lokal (pribadi/komunitas)', () => {
+  it('tanpa kata kunci menampilkan item lokal (pribadi/komunitas) dan favorit lebih dulu', () => {
     expect(searchItems(items, '').map((i) => i.id)).toEqual([-1]);
+    expect(searchItems(items, '', 60, 'id', [3]).map((i) => i.id)).toEqual([3, -1]);
+  });
+
+  it('memprioritaskan item favorit di paling atas saat cocok, dan menyembunyikannya bila tidak cocok', () => {
+    // Item 3 ("Bulu Serigala Perak") difavoritkan: saat mencari "bulu serigala", ia naik ke paling atas
+    // mengalahkan kecocokan persis (1 & 2).
+    const withFav = searchItems(items, 'bulu serigala', 60, 'id', [3]);
+    expect(withFav[0]?.id).toBe(3);
+
+    // Saat mencari item lain ("cakar"), favorit item 3 tidak ikut muncul karena namanya tidak cocok.
+    const otherQuery = searchItems(items, 'cakar', 60, 'id', [3]);
+    expect(otherQuery.map((i) => i.id)).toEqual([4]);
+
+    // browseItems juga memprioritaskan favorit dan mendukung favoritesOnly.
+    const browsed = browseItems(items, '', { favoriteIds: [4] });
+    expect(browsed[0]?.id).toBe(4);
+    expect(browseItems(items, '', { favoriteIds: [4, 2], favoritesOnly: true }).map((i) => i.id)).toEqual([2, 4]);
   });
 
   it('findSimilarItems menemukan usulan ganda dengan nama mirip', () => {

@@ -408,6 +408,7 @@ export interface AppStore extends DataView {
   deleteStockTarget: (id: UUID) => Promise<ActionResult<undefined>>;
 
   saveSettings: (input: Settings) => Promise<ActionResult<Settings>>;
+  toggleFavoriteItem: (itemId: number) => Promise<ActionResult<Settings>>;
 
   submitItem: (input: SubmissionInput) => Promise<ActionResult<SubmissionCreatedResponse>>;
   cancelSubmission: (id: UUID) => Promise<ActionResult<undefined>>;
@@ -1560,6 +1561,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
       await repoSaveSettings(db, parsed.data);
       commitData({ settings: parsed.data });
       get().toast(parsed.data.language === 'en' ? 'Settings saved.' : 'Pengaturan disimpan.', 'success');
+      return ok(parsed.data);
+    },
+
+    toggleFavoriteItem: async (itemId) => {
+      const current = get().settings;
+      const existing = current.favoriteItemIds ?? [];
+      const isFav = existing.includes(itemId);
+      const nextFavs = isFav ? existing.filter((id) => id !== itemId) : [...existing, itemId];
+      const parsed = settingsSchema.safeParse({
+        ...current,
+        favoriteItemIds: nextFavs.length > 0 ? nextFavs : undefined,
+      });
+      if (!parsed.success) {
+        return fail(parsed.error.issues.slice(0, 4).map((issue) => error('INVALID_SETTINGS', issue.message)));
+      }
+      const db = await getDb();
+      await repoSaveSettings(db, parsed.data);
+      commitData({ settings: parsed.data });
       return ok(parsed.data);
     },
 

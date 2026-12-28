@@ -114,13 +114,18 @@ export function ItemPicker({
 }: ItemPickerProps) {
   const items = useAppStore((s) => s.items);
   const language = useAppStore((s) => s.settings.language);
+  const favoriteItemIds = useAppStore((s) => s.settings.favoriteItemIds);
+  const favoriteSet = useMemo(() => new Set(favoriteItemIds ?? []), [favoriteItemIds]);
   const searchId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const selected = value !== null ? items.find((item) => item.id === value) ?? null : null;
   const missingSelected = value !== null && selected === null;
 
-  const found = useMemo(() => searchItems(items, query, 31, language), [items, query, language]);
+  const found = useMemo(
+    () => searchItems(items, query, 31, language, favoriteItemIds),
+    [items, query, language, favoriteItemIds],
+  );
   const results = useMemo(() => found.slice(0, 30), [found]);
   const truncated = found.length > 30;
   const trimmedQuery = query.trim();
@@ -236,8 +241,11 @@ export function ItemPicker({
                 >
                   <ItemAvatar name={itemDisplayName(item, language)} origin={item.origin} />
                   <span className="opt-main">
-                    <span className="opt-name" style={{ display: 'block' }}>
-                      {itemDisplayName(item, language)}
+                    <span className="opt-name" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                      {favoriteSet.has(item.id) ? (
+                        <Icon name="star" size={13} filled className="fav-star-inline" />
+                      ) : null}
+                      <span>{itemDisplayName(item, language)}</span>
                     </span>
                     <ItemMeta item={item} />
                   </span>

@@ -80,7 +80,7 @@ export function SettingsPage() {
 
   async function submitLanguage() {
     setLanguageError(null);
-    const parsed = settingsSchema.safeParse({ language: languageDraft });
+    const parsed = settingsSchema.safeParse({ ...settings, language: languageDraft });
     if (!parsed.success) {
       setLanguageError('Pilihan bahasa tidak valid.');
       return;

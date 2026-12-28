@@ -42,6 +42,7 @@ function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: nu
   const auth = useAppStore((s) => s.auth);
   const isAdmin = auth.authenticated && auth.user?.role === 'admin';
   const language = useAppStore((s) => s.settings.language);
+  const favoriteItemIds = useAppStore((s) => s.settings.favoriteItemIds);
   const submitHeldLegacyItem = useAppStore((s) => s.submitHeldLegacyItem);
   const resolveHeldLegacyItem = useAppStore((s) => s.resolveHeldLegacyItem);
   const refreshMySubmissions = useAppStore((s) => s.refreshMySubmissions);
@@ -55,8 +56,8 @@ function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: nu
   const [confirmItem, setConfirmItem] = useState<LocalItem | null>(null);
 
   const found = useMemo(
-    () => (pickerOpen ? searchItems(items, query, 7, language) : []),
-    [items, query, language, pickerOpen],
+    () => (pickerOpen ? searchItems(items, query, 7, language, favoriteItemIds) : []),
+    [items, query, language, pickerOpen, favoriteItemIds],
   );
 
   const displayName = language === 'id' && item.nameId?.trim() ? item.nameId.trim() : item.name;
