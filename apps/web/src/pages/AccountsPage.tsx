@@ -15,13 +15,6 @@ import { Icon } from '../components/Icons.js';
 import { ItemAvatar } from '../components/ItemPicker.js';
 import { Badge, Button, ConfirmDialog, EmptyState, PageHeader, ProgressBar, domainErrorText } from '../components/ui.js';
 import { AccountFormModal } from '../components/modals/EntityModals.js';
-import {
-  ClaimGiftModal,
-  CorrectionModal,
-  FarmingModal,
-  MarkGiftPendingModal,
-  TransferModal,
-} from '../components/modals/RecordModals.js';
 import { useAppStore } from '../store/appStore.js';
 
 type AccountFilter = 'aktif' | 'arsip';
@@ -47,11 +40,6 @@ export function AccountsPage() {
 
   const [filter, setFilter] = useState<AccountFilter>('aktif');
   const [formState, setFormState] = useState<{ account: Account | null } | null>(null);
-  const [farmingPreset, setFarmingPreset] = useState<{ accountId?: string; itemId?: number | null } | null>(null);
-  const [transferPreset, setTransferPreset] = useState<{ fromAccountId?: string; itemId?: number | null } | null>(null);
-  const [claimGiftPreset, setClaimGiftPreset] = useState<{ accountId: string; itemId?: number | null } | null>(null);
-  const [markGiftPreset, setMarkGiftPreset] = useState<{ accountId: string; itemId: number } | null>(null);
-  const [correctionPreset, setCorrectionPreset] = useState<{ accountId?: string; itemId?: number | null } | null>(null);
   const [archiveTarget, setArchiveTarget] = useState<{ account: Account; archive: boolean } | null>(null);
   const [archiving, setArchiving] = useState(false);
 
@@ -285,8 +273,8 @@ export function AccountsPage() {
           <div className="row-between wrap gap-sm" style={{ marginBottom: 4 }}>
             <span className="small strong">Stok per item</span>
             {stocks.length > 0 ? (
-              <Link to="/items" className="link-btn small">
-                Cari item <Icon name="chevronRight" size={13} />
+              <Link to="/stock" className="link-btn small">
+                Lihat semua di Stok <Icon name="chevronRight" size={13} />
               </Link>
             ) : null}
           </div>
@@ -294,9 +282,7 @@ export function AccountsPage() {
             <div className="small muted">
               {archived
                 ? 'Tidak ada stok tersisa di akun ini.'
-                : isFarming
-                  ? 'Belum ada stok. Catat hasil farming untuk akun ini.'
-                  : 'Belum ada stok. Transfer stok dari akun farming ke akun gudang ini.'}
+                : 'Belum ada stok tercatat di akun ini. Kelola farming, transfer, dan klaim gift lewat menu Stok.'}
             </div>
           ) : (
             <div>
@@ -334,94 +320,12 @@ export function AccountsPage() {
                         </div>
                       </div>
                     </div>
-                    {!archived ? (
-                      <div className="stock-actions">
-                        {account.role === 'gudang' && stock.unreservedUnits > 0 ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            icon="gift"
-                            onClick={() => setMarkGiftPreset({ accountId: account.id, itemId: stock.itemId })}
-                            aria-label={`Tandai ${item ? displayName : 'item'} sebagai gift belum diambil`}
-                            data-testid="account-stock-mark-gift"
-                          >
-                            Tandai Gift
-                          </Button>
-                        ) : null}
-                        {stock.pendingGiftUnits > 0 ? (
-                          <Button
-                            size="sm"
-                            variant="soft"
-                            icon="gift"
-                            onClick={() => setClaimGiftPreset({ accountId: account.id, itemId: stock.itemId })}
-                            aria-label={`Ambil gift ${item ? displayName : 'item'} ke storage ${account.name}`}
-                            data-testid="account-stock-claim-gift"
-                          >
-                            Ambil Gift
-                          </Button>
-                        ) : null}
-                        {isFarming ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            icon="sprout"
-                            onClick={() => setFarmingPreset({ accountId: account.id, itemId: stock.itemId })}
-                            aria-label={`Catat farming ${item ? displayName : 'item'} di ${account.name}`}
-                            data-testid="account-stock-farm"
-                          />
-                        ) : null}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon="sliders"
-                          onClick={() => setCorrectionPreset({ accountId: account.id, itemId: stock.itemId })}
-                          aria-label={`Koreksi stok ${item ? displayName : 'item'} di ${account.name}`}
-                          data-testid="account-stock-correct"
-                        />
-                      </div>
-                    ) : null}
                   </div>
                 );
               })}
             </div>
           )}
         </div>
-
-        {!archived ? (
-          <div className="btn-group">
-            {isFarming ? (
-              <>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  icon="sprout"
-                  onClick={() => setFarmingPreset({ accountId: account.id })}
-                  data-testid="account-action-farm"
-                >
-                  Catat Farming
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon="transfer"
-                  onClick={() => setTransferPreset({ fromAccountId: account.id })}
-                  data-testid="account-action-transfer"
-                >
-                  Transfer
-                </Button>
-              </>
-            ) : null}
-            <Button
-              size="sm"
-              variant="soft"
-              icon="sliders"
-              onClick={() => setCorrectionPreset({ accountId: account.id })}
-              data-testid="account-action-correction"
-            >
-              Koreksi Stok
-            </Button>
-          </div>
-        ) : null}
       </article>
     );
   }
@@ -432,9 +336,14 @@ export function AccountsPage() {
         title="Akun"
         subtitle="Akun farming dan gudang: stok storage dan gift tertunda ditampilkan terpisah, bersama status tiket serta kuota gift."
         actions={
-          <Button variant="primary" icon="plus" onClick={() => setFormState({ account: null })} data-testid="new-account">
-            Tambah Akun
-          </Button>
+          <div className="btn-group">
+            <Link to="/stock" className="btn btn-secondary">
+              <Icon name="package" size={16} /> Stok per Item
+            </Link>
+            <Button variant="primary" icon="plus" onClick={() => setFormState({ account: null })} data-testid="new-account">
+              Tambah Akun
+            </Button>
+          </div>
         }
       />
 
@@ -528,41 +437,6 @@ export function AccountsPage() {
       )}
 
       {formState ? <AccountFormModal account={formState.account} onClose={() => setFormState(null)} /> : null}
-      {farmingPreset ? (
-        <FarmingModal
-          onClose={() => setFarmingPreset(null)}
-          initialAccountId={farmingPreset.accountId ?? null}
-          initialItemId={farmingPreset.itemId ?? null}
-        />
-      ) : null}
-      {transferPreset ? (
-        <TransferModal
-          onClose={() => setTransferPreset(null)}
-          initialFromAccountId={transferPreset.fromAccountId ?? null}
-          initialItemId={transferPreset.itemId ?? null}
-        />
-      ) : null}
-      {claimGiftPreset ? (
-        <ClaimGiftModal
-          onClose={() => setClaimGiftPreset(null)}
-          initialAccountId={claimGiftPreset.accountId}
-          initialItemId={claimGiftPreset.itemId ?? null}
-        />
-      ) : null}
-      {markGiftPreset ? (
-        <MarkGiftPendingModal
-          onClose={() => setMarkGiftPreset(null)}
-          initialAccountId={markGiftPreset.accountId}
-          initialItemId={markGiftPreset.itemId}
-        />
-      ) : null}
-      {correctionPreset ? (
-        <CorrectionModal
-          onClose={() => setCorrectionPreset(null)}
-          initialAccountId={correctionPreset.accountId ?? null}
-          initialItemId={correctionPreset.itemId ?? null}
-        />
-      ) : null}
 
       <ConfirmDialog
         open={archiveTarget !== null}

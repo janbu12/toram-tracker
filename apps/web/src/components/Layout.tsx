@@ -20,8 +20,9 @@ const MAIN_NAV: NavItem[] = [
   { to: '/', label: 'Beranda', icon: 'home', end: true },
   { to: '/orders', label: 'Pesanan', icon: 'orders' },
   { to: '/customers', label: 'Pelanggan', icon: 'users' },
+  { to: '/stock', label: 'Stok', icon: 'package' },
   { to: '/accounts', label: 'Akun', icon: 'accounts' },
-  { to: '/items', label: 'Item', icon: 'package' },
+  { to: '/items', label: 'Database Item', icon: 'database' },
   { to: '/history', label: 'Histori', icon: 'history' },
 ];
 
@@ -34,11 +35,12 @@ const BOTTOM_NAV: NavItem[] = [
   { to: '/', label: 'Beranda', icon: 'home', end: true },
   { to: '/orders', label: 'Pesanan', icon: 'orders' },
   { to: '/customers', label: 'Pelanggan', icon: 'users' },
+  { to: '/stock', label: 'Stok', icon: 'package' },
   { to: '/accounts', label: 'Akun', icon: 'accounts' },
-  { to: '/items', label: 'Item', icon: 'package' },
 ];
 
 const MOBILE_MENU_NAV: NavItem[] = [
+  { to: '/items', label: 'Database Item', icon: 'database' },
   { to: '/history', label: 'Histori', icon: 'history' },
   { to: '/settings', label: 'Pengaturan', icon: 'settings' },
   { to: '/privacy', label: 'Privasi', icon: 'shield' },
@@ -49,8 +51,9 @@ const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string }> =
   { match: (p) => p.startsWith('/orders/'), title: 'Detail Pesanan' },
   { match: (p) => p.startsWith('/orders'), title: 'Pesanan' },
   { match: (p) => p.startsWith('/customers'), title: 'Pelanggan' },
+  { match: (p) => p.startsWith('/stock'), title: 'Stok' },
   { match: (p) => p.startsWith('/accounts'), title: 'Akun' },
-  { match: (p) => p.startsWith('/items'), title: 'Item' },
+  { match: (p) => p.startsWith('/items'), title: 'Database Item' },
   { match: (p) => p.startsWith('/history'), title: 'Histori' },
   { match: (p) => p.startsWith('/settings'), title: 'Pengaturan' },
   { match: (p) => p.startsWith('/privacy'), title: 'Privasi' },
@@ -74,6 +77,7 @@ interface MoreSheetProps {
   open: boolean;
   onClose: () => void;
   isAdmin: boolean;
+  pendingCount: number;
   authenticated: boolean;
   userName: string;
   userEmail: string;
@@ -91,6 +95,7 @@ function MoreSheet({
   open,
   onClose,
   isAdmin,
+  pendingCount,
   authenticated,
   userName,
   userEmail,
@@ -199,6 +204,11 @@ function MoreSheet({
             >
               <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
+              {item.to === '/items' && pendingCount > 0 ? (
+                <span className="badge badge-amber" style={{ marginLeft: 'auto' }}>
+                  {pendingCount}
+                </span>
+              ) : null}
             </NavLink>
           ))}
           {isAdmin ? (
@@ -475,6 +485,7 @@ export function Layout() {
               data-testid="mobile-menu-trigger"
             >
               <Icon name="menu" size={20} />
+              {pendingCount > 0 ? <span className="topbar-menu-dot" aria-hidden="true" /> : null}
             </button>
           </div>
         </header>
@@ -500,7 +511,6 @@ export function Layout() {
           <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => (isActive ? 'active' : '')}>
             <Icon name={item.icon} size={20} />
             <span>{item.label}</span>
-            {item.to === '/items' && pendingCount > 0 ? <span className="nav-badge">{pendingCount}</span> : null}
           </NavLink>
         ))}
       </nav>
@@ -509,6 +519,7 @@ export function Layout() {
         open={moreOpen}
         onClose={() => setMoreOpen(false)}
         isAdmin={isAdmin}
+        pendingCount={pendingCount}
         authenticated={Boolean(auth.authenticated && auth.user)}
         userName={auth.user?.name ?? ''}
         userEmail={auth.user?.email ?? ''}

@@ -21,6 +21,7 @@ import { OrderDetailPage } from './pages/OrderDetailPage.js';
 import { OrdersPage } from './pages/OrdersPage.js';
 import { PrivacyPage } from './pages/PrivacyPage.js';
 import { SettingsPage } from './pages/SettingsPage.js';
+import { StockPage } from './pages/StockPage.js';
 import { useAppStore } from './store/appStore.js';
 
 /**
@@ -180,6 +181,7 @@ export function App() {
           <Route path="/orders/:orderId" element={<OrderDetailPage />} />
           <Route path="/accounts" element={<AccountsPage />} />
           <Route path="/customers" element={<CustomersPage />} />
+          <Route path="/stock" element={<StockPage />} />
           <Route path="/items" element={<ItemsPage />} />
           <Route path="/history" element={<HistoryPage />} />
           <Route path="/settings" element={<SettingsPage />} />

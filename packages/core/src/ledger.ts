@@ -1165,3 +1165,97 @@ export function buildAccountOverviews(
 export function totalStockForItem(state: DerivedState, itemId: number): number {
   return state.totalStockByItem.get(itemId) ?? 0;
 }
+
+export interface ItemAccountStock {
+  account: Account;
+  stockUnits: number;
+  unreservedUnits: number;
+  reservedUnits: number;
+  pendingGiftUnits: number;
+  pendingGiftSends: number;
+}
+
+export interface ItemStockOverview {
+  itemId: number;
+  totalUnits: number;
+  storageUnits: number;
+  unreservedUnits: number;
+  reservedUnits: number;
+  pendingGiftUnits: number;
+  pendingGiftSends: number;
+  accounts: ItemAccountStock[];
+}
+
+/**
+ * Ringkasan stok dikelompokkan per item (lintas semua akun), sehingga pemain
+ * dapat langsung melihat total tiap item beserta sebarannya di gudang, gift
+ * tertunda, dan akun farming.
+ */
+export function buildItemStockOverviews(
+  accounts: readonly Account[],
+  state: DerivedState,
+  options: { includeArchived?: boolean } = {},
+): ItemStockOverview[] {
+  const includeArchived = options.includeArchived ?? true;
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const byItem = new Map<number, ItemStockOverview>();
+
+  for (const [key, info] of state.stock) {
+    if (
+      info.stockUnits === 0 &&
+      info.pendingGiftUnits === 0 &&
+      info.pendingGiftSends === 0 &&
+      info.reservedUnits === 0
+    ) {
+      continue;
+    }
+    const sep = key.indexOf(':');
+    const accountId = key.slice(0, sep);
+    const itemId = Number(key.slice(sep + 1));
+    const account = accountById.get(accountId);
+    if (!account) continue;
+    if (!includeArchived && account.archivedAt) continue;
+
+    let group = byItem.get(itemId);
+    if (!group) {
+      group = {
+        itemId,
+        totalUnits: 0,
+        storageUnits: 0,
+        unreservedUnits: 0,
+        reservedUnits: 0,
+        pendingGiftUnits: 0,
+        pendingGiftSends: 0,
+        accounts: [],
+      };
+      byItem.set(itemId, group);
+    }
+
+    group.storageUnits += info.stockUnits;
+    group.unreservedUnits += info.unreservedUnits;
+    group.reservedUnits += info.reservedUnits;
+    group.pendingGiftUnits += info.pendingGiftUnits;
+    group.pendingGiftSends += info.pendingGiftSends;
+    group.totalUnits += info.stockUnits + info.pendingGiftUnits;
+    group.accounts.push({
+      account,
+      stockUnits: info.stockUnits,
+      unreservedUnits: info.unreservedUnits,
+      reservedUnits: info.reservedUnits,
+      pendingGiftUnits: info.pendingGiftUnits,
+      pendingGiftSends: info.pendingGiftSends,
+    });
+  }
+
+  const list = [...byItem.values()];
+  for (const group of list) {
+    group.accounts.sort(
+      (a, b) =>
+        Number(Boolean(a.account.archivedAt)) - Number(Boolean(b.account.archivedAt)) ||
+        (a.account.role === b.account.role ? 0 : a.account.role === 'gudang' ? -1 : 1) ||
+        a.account.name.localeCompare(b.account.name, 'id', { sensitivity: 'base' }),
+    );
+  }
+  list.sort((a, b) => b.totalUnits - a.totalUnits || a.itemId - b.itemId);
+  return list;
+}
