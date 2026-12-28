@@ -4,6 +4,7 @@ import {
   describeDueDate,
   diffDateKeys,
   formatCustomerSummary,
+  formatSpina,
   formatWibDate,
   formatWibDateTime,
   giftDayKey,
@@ -55,6 +56,10 @@ describe('waktu WIB', () => {
     expect(iso).toBe('2027-01-23T20:00:00.000Z');
     expect(isoToWibInput(iso)).toBe('2027-01-24T03:00');
     expect(wibInputToIso('bukan tanggal')).toBeNull();
+  });
+
+  it('memformat nilai uang sebagai spina, bukan rupiah', () => {
+    expect(formatSpina(1234)).toBe('1.234 spina');
   });
 
   it('tenggat: terlambat, hari ini, besok, dan seterusnya', () => {

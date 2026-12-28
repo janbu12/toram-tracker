@@ -9,6 +9,7 @@ import {
   adminItemPatchSchema,
   announcementInputSchema,
   applyLegacyItemRemap,
+  browseItems,
   effectiveStackSize,
   findSimilarItems,
   gameSettingsPatchSchema,
@@ -20,6 +21,7 @@ import {
   normalizeSeedItems,
   proposedItemFieldsSchema,
   searchItems,
+  sortItems,
   submissionCreateSchema,
   syncRequestSchema,
 } from '../src/index.js';
@@ -89,11 +91,17 @@ describe('dual-language (PRD v0.4)', () => {
     expect(viaId.map((i) => i.id)).toContain(4026);
     expect(viaEn.map((i) => i.id)).toContain(4026);
     expect(searchItems(items, 'penari', 20, 'en').map((i) => i.id)).toContain(4026);
+    expect(browseItems(items, 'Book of Dancer', { language: 'id' }).map((i) => i.id)).toContain(4026);
     // Item nonaktif tidak ditawarkan untuk catatan baru.
     expect(searchItems(items, 'Book of Dancer', 20, 'id').map((i) => i.id)).not.toContain(3_000_001);
     expect(isItemActive(items[0]!)).toBe(true);
     expect(isItemActive(items[2]!)).toBe(false);
     expect(isItemActive({})).toBe(true);
+  });
+
+  it('mengurutkan katalog berdasarkan nama yang ditampilkan atau ID', () => {
+    expect(sortItems(items, 'name-asc', 'id').map((item) => item.id)).toEqual([4026, 3_000_001, 3200]);
+    expect(sortItems(items, 'id-desc').map((item) => item.id)).toEqual([3_000_001, 4026, 3200]);
   });
 
   it('findSimilarItems mencocokkan nama di kedua bahasa', () => {

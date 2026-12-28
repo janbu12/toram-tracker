@@ -4,7 +4,7 @@ Disusun untuk Muhammad Mizan Al Mujadid · Draf v0.4 · 26 Desember 2026
 
 ## Ringkasan
 
-Toram Tracker adalah buku catatan digital untuk pemain yang farming spina dengan banyak akun. Aplikasi ini menjawab empat pertanyaan dalam sekali lihat: hari ini harus mengerjakan pesanan siapa, stok di tiap akun berapa, sudah terkirim berapa, dan sisa kuota gift tiap akun berapa.
+Toram Tracker adalah buku catatan digital untuk pemain yang farming spina dengan banyak akun. Aplikasi ini menjawab dalam sekali lihat: hari ini harus mengerjakan pesanan siapa, stok di tiap akun berapa, sudah terkirim berapa, sisa kuota gift, serta pendapatan spina hari ini dan trennya.
 
 Data farming dan pesanan dicatat manual oleh pemain. Aplikasi tidak terhubung ke game. Pemain login dengan Google dan datanya bisa dibuka di device mana saja. Database item terpusat di server, dan dilengkapi lewat usulan yang harus disetujui admin.
 
@@ -58,6 +58,8 @@ Isi pesanan: pelanggan, item, jumlah, harga dalam spina, tenggat, jalur kirim, d
 
 Halaman utama mengurutkan pesanan berdasarkan tenggat, lalu membagi sisa jumlah ke tiap akun. Jika tidak ada pesanan, tampil “Belum ada pelanggan” dan pengguna bisa membuat target stok sendiri.
 
+Dasbor juga menampilkan pendapatan spina hari ini, grafik tren untuk 1 minggu, 1 bulan, atau 1 tahun, diagram status pesanan, dan item dengan pendapatan tertinggi. Pendapatan dihitung dari harga pesanan yang ditandai lunas (`paidAt`), dikelompokkan menurut tanggal kalender WIB; catatan pengiriman bukan transaksi pembayaran. Grafik tren dan peringkat item mengikuti rentang yang dipilih.
+
 ### 4. Catat farming
 
 Pilih akun dan item, lalu isi jumlah yang didapat. Stok akun dan progres target langsung bertambah.
@@ -73,6 +75,8 @@ Semua farming, transfer, perubahan status gift, pengambilan gift, pengiriman, da
 ### 7. Usulan item (baru dan perubahan)
 
 Pemain **tidak bisa** membuat item pribadi atau mengubah database. Pemain hanya bisa mengusulkan, dan semua pemain memakai database item yang sama.
+
+Pencarian katalog mencocokkan nama Inggris maupun Indonesia terlepas dari bahasa tampilan. Daftar item dapat diurutkan berdasarkan nama, ID, atau tipe.
 
 | Jenis usulan | Isi |
 | --- | --- |

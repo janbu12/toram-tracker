@@ -225,5 +225,5 @@ export function formatNumber(value: number, options?: { integer?: boolean }): st
 }
 
 export function formatSpina(value: number): string {
-  return `Rp ${integerFormatter.format(Math.round(value))}`;
+  return `${integerFormatter.format(Math.round(value))} spina`;
 }

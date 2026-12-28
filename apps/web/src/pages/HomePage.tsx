@@ -1,18 +1,22 @@
-import { useMemo, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   buildAccountOverviews,
+  buildPaidRevenueSeries,
+  buildRevenueByItem,
   effectiveStackSize,
   formatNumber,
   formatQty,
+  formatSpina,
   formatWibDateWithWeekday,
   formatWibTime,
   giftDayKey,
   itemDisplayName,
+  ORDER_STATUS_LABELS,
   sortOrdersByPriority,
   wibDateKey,
 } from '@toram/core';
-import type { StockTarget } from '@toram/core';
+import type { OrderStatus, RevenuePeriod, StockTarget } from '@toram/core';
 import { Icon } from '../components/Icons.js';
 import { ItemAvatar } from '../components/ItemPicker.js';
 import { OrderCard } from '../components/OrderCard.js';
@@ -28,6 +32,13 @@ import {
 import { FarmingModal, TransferModal, DeliveryModal } from '../components/modals/RecordModals.js';
 import { StockTargetModal, OrderFormModal } from '../components/modals/EntityModals.js';
 import { useAppStore } from '../store/appStore.js';
+
+const DashboardCharts = lazy(() =>
+  import('../components/DashboardCharts.js').then((module) => ({ default: module.DashboardCharts })),
+);
+const RevenueTrendChart = lazy(() =>
+  import('../components/DashboardCharts.js').then((module) => ({ default: module.RevenueTrendChart })),
+);
 
 export function HomePage() {
   const navigate = useNavigate();
@@ -54,6 +65,7 @@ export function HomePage() {
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [applyingOrderId, setApplyingOrderId] = useState<string | null>(null);
+  const [revenuePeriod, setRevenuePeriod] = useState<RevenuePeriod>('week');
 
   const activeOrders = useMemo(
     () =>
@@ -84,6 +96,33 @@ export function HomePage() {
     }
     return { sends, count };
   }, [derived.activeEntries, calendarDayKey]);
+
+  const revenueToday = useMemo(
+    () => buildPaidRevenueSeries(orders, now, 'week').at(-1)?.value ?? 0,
+    [orders, now],
+  );
+  const revenuePoints = useMemo(
+    () => buildPaidRevenueSeries(orders, now, revenuePeriod),
+    [orders, now, revenuePeriod],
+  );
+  const revenuePeriodTotal = revenuePoints.reduce((sum, point) => sum + point.value, 0);
+  const revenuePeriodLabel = revenuePeriod === 'week' ? '1 minggu' : revenuePeriod === 'month' ? '1 bulan' : '1 tahun';
+  const revenueByItem = useMemo(
+    () => buildRevenueByItem(orders, items, now, revenuePeriod, language),
+    [orders, items, now, revenuePeriod, language],
+  );
+  const orderStatuses = useMemo(() => {
+    const orderStatusOrder: OrderStatus[] = ['antre', 'farming', 'siap_kirim', 'sebagian_terkirim', 'selesai'];
+    const counts = new Map<OrderStatus, number>();
+    for (const order of orders) {
+      if (order.cancelledAt) continue;
+      const status = derived.orders.get(order.id)?.status;
+      if (status) counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return orderStatusOrder
+      .map((key) => ({ key, name: ORDER_STATUS_LABELS[key], value: counts.get(key) ?? 0 }))
+      .filter((row) => row.value > 0);
+  }, [orders, derived]);
 
   const farmingAccounts = useMemo(() => accounts.filter((a) => a.role === 'farming' && !a.archivedAt), [accounts]);
   const noTicketQuota = farmingAccounts
@@ -214,6 +253,56 @@ export function HomePage() {
         </div>
       </section>
 
+      <section className="card revenue-card stack-sm" aria-labelledby="revenue-heading">
+        <div className="row-between wrap gap-sm">
+          <div>
+            <h2 className="card-title" id="revenue-heading">
+              <Icon name="coin" size={17} /> Pendapatan spina
+            </h2>
+            <div className="card-sub">Dihitung dari pesanan yang ditandai lunas, berdasarkan tanggal WIB.</div>
+          </div>
+          <div className="segmented revenue-periods" role="group" aria-label="Rentang grafik pendapatan">
+            {([
+              ['week', '1 minggu'],
+              ['month', '1 bulan'],
+              ['year', '1 tahun'],
+            ] as const).map(([period, label]) => (
+              <button
+                type="button"
+                key={period}
+                className={revenuePeriod === period ? 'active' : ''}
+                aria-pressed={revenuePeriod === period}
+                onClick={() => setRevenuePeriod(period)}
+                data-testid={`revenue-period-${period}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="revenue-summary">
+          <div>
+            <div className="small muted">Pendapatan hari ini</div>
+            <div className="revenue-today numeric" data-testid="revenue-today">
+              {formatSpina(revenueToday)}
+            </div>
+          </div>
+          <div className="revenue-period-total">
+            <span className="small muted">Total {revenuePeriodLabel}</span>
+            <strong className="numeric">{formatSpina(revenuePeriodTotal)}</strong>
+          </div>
+        </div>
+        <Suspense fallback={<div className="chart-loading">Memuat grafik pendapatan…</div>}>
+          <RevenueTrendChart points={revenuePoints} />
+        </Suspense>
+        {revenuePeriodTotal === 0 ? (
+          <div className="hint">Belum ada pesanan yang ditandai lunas pada rentang ini.</div>
+        ) : null}
+      </section>
+      <Suspense fallback={<div className="chart-loading card">Memuat ringkasan grafik…</div>}>
+        <DashboardCharts orderStatuses={orderStatuses} revenueByItem={revenueByItem} />
+      </Suspense>
+
       <div className="bento-layout">
         <section className="stack bento-primary">
           <div className="section-head">
@@ -300,8 +389,8 @@ export function HomePage() {
               <h2 className="card-title">
                 <Icon name="accounts" size={17} /> Status stok akun
               </h2>
-              <Link to="/accounts" className="link-btn small">
-                Kelola <Icon name="chevronRight" size={14} />
+              <Link to="/stock" className="link-btn small">
+                Lihat Stok <Icon name="chevronRight" size={14} />
               </Link>
             </div>
             <div className="stock-overview-pair">
