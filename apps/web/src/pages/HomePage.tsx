@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
+  buildAccountOverviews,
   effectiveStackSize,
   formatNumber,
   formatQty,
@@ -107,6 +108,27 @@ export function HomePage() {
 
   const visibleOrders = activeOrders.slice(0, 4);
 
+  const stockHighlight = useMemo(() => {
+    const overviews = buildAccountOverviews(
+      accounts.filter((a) => !a.archivedAt),
+      items,
+      derived,
+    );
+    let storageTypes = 0;
+    let pendingGiftSends = 0;
+    let pendingGiftTypes = 0;
+    for (const ov of overviews) {
+      for (const stock of ov.stocks) {
+        if (stock.stockUnits > 0) storageTypes += 1;
+        if (stock.pendingGiftUnits > 0) {
+          pendingGiftTypes += 1;
+          pendingGiftSends += stock.pendingGiftSends;
+        }
+      }
+    }
+    return { storageTypes, pendingGiftSends, pendingGiftTypes };
+  }, [accounts, items, derived]);
+
   async function applySuggestion(orderId: string) {
     setApplyingOrderId(orderId);
     const result = await applySuggestedAllocations(orderId);
@@ -152,190 +174,230 @@ export function HomePage() {
         }
       />
 
-      <section className="hero" aria-label="Ringkasan hari ini">
-        <div className="hero-top">
-          <div>
-            <div className="eyebrow">
-              {formatWibDateWithWeekday(now)} · {formatWibTime(now)}
+      <section className="bento-hero" aria-label="Ringkasan hari ini">
+        <div className="hero bento-hero-main">
+          <div className="hero-top">
+            <div>
+              <div className="eyebrow">
+                {formatWibDateWithWeekday(now)} · {formatWibTime(now)}
+              </div>
+              <h1>Ringkasan hari ini</h1>
+              <p className="hero-sub">
+                Hari gift {todayKey} · kuota gift reset pukul {gameSettings.giftResetTime} WIB
+              </p>
             </div>
-            <h1>Ringkasan hari ini</h1>
-            <p className="hero-sub">
-              Hari gift {todayKey} · kuota gift reset pukul {gameSettings.giftResetTime} WIB
-            </p>
           </div>
-        </div>
-        <div className="hero-stats">
-          <div className="hero-stat">
-            <div className="k">Pesanan aktif</div>
-            <div className="v">{activeOrders.length}</div>
-            <div className="s">{readyCount} siap kirim</div>
-          </div>
-          <div className="hero-stat">
-            <div className="k">Kirim hari ini</div>
-            <div className="v">{formatNumber(todayDeliveries.sends, { integer: true })}×</div>
-            <div className="s">{todayDeliveries.count} pengiriman tercatat</div>
-          </div>
-          <div className="hero-stat">
-            <div className="k">Sisa kuota gift</div>
-            <div className="v">{quotaValue}</div>
-            <div className="s">{quotaSub}</div>
+          <div className="hero-stats hero-stats-4">
+            <div className="hero-stat">
+              <div className="k">Pesanan aktif</div>
+              <div className="v numeric">{activeOrders.length}</div>
+              <div className="s">{readyCount} siap kirim</div>
+            </div>
+            <div className="hero-stat">
+              <div className="k">Kirim hari ini</div>
+              <div className="v numeric">{formatNumber(todayDeliveries.sends, { integer: true })}×</div>
+              <div className="s">{todayDeliveries.count} pengiriman</div>
+            </div>
+            <div className="hero-stat">
+              <div className="k">Sisa kuota gift</div>
+              <div className="v numeric">{quotaValue}</div>
+              <div className="s">{quotaSub}</div>
+            </div>
+            <div className={`hero-stat${stockHighlight.pendingGiftSends > 0 ? ' is-gift' : ''}`}>
+              <div className="k">Gift tertunda</div>
+              <div className="v numeric">{formatNumber(stockHighlight.pendingGiftSends, { integer: true })}</div>
+              <div className="s">
+                {stockHighlight.pendingGiftSends > 0 ? `${stockHighlight.pendingGiftTypes} item menunggu` : 'Inbox bersih'}
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
-      <section className="stack">
-        <div className="section-head">
-          <h2>Target hari ini</h2>
-          {orders.length > 0 ? (
-            <Link to="/orders" className="link-btn">
-              Semua pesanan <Icon name="chevronRight" size={15} />
-            </Link>
-          ) : null}
-        </div>
-
-        {activeOrders.length === 0 ? (
-          <EmptyState
-            icon="users"
-            title="Belum ada pelanggan"
-            description={
-              customers.length === 0
-                ? 'Tambahkan pelanggan lalu buat pesanan pertama. Pesanan aktif akan muncul di sini lengkap dengan saran pembagian untuk tiap akun farming.'
-                : 'Belum ada pesanan aktif. Buat pesanan baru untuk pelanggan, atau tetapkan target stok sendiri di bawah.'
-            }
-            action={
-              <div className="btn-group" style={{ justifyContent: 'center' }}>
-                {customers.length === 0 ? (
-                  <Button variant="amber" icon="userPlus" onClick={() => navigate('/customers')}>
-                    Tambah Pelanggan
-                  </Button>
-                ) : (
-                  <Button variant="amber" icon="plus" onClick={() => setOrderFormOpen(true)}>
-                    Buat Pesanan
-                  </Button>
-                )}
-                <Button variant="secondary" icon="sprout" onClick={() => setFarmingPreset({})}>
-                  Catat Farming
-                </Button>
-              </div>
-            }
-          />
-        ) : (
-          <div className="order-list">
-            {visibleOrders.map((order) => {
-              const savedAllocations = allocations.filter((allocation) => allocation.orderId === order.id);
-              const item = items.find((candidate) => candidate.id === order.itemId) ?? null;
-              const stack = effectiveStackSize(item, order);
-              return (
-                <OrderCard
-                  key={order.id}
-                  order={order}
-                  onDeliver={(o) => setDeliveryOrderId(o.id)}
-                  extra={
-                    <>
-                      <SuggestionBox
-                        order={order}
-                        onApply={() => void applySuggestion(order.id)}
-                        applying={applyingOrderId === order.id}
-                      />
-                      {savedAllocations.length > 0 ? (
-                        <div className="hint">
-                          Target tersimpan:{' '}
-                          {savedAllocations
-                            .map((allocation) => {
-                              const account = accounts.find((a) => a.id === allocation.accountId);
-                              return `${account?.name ?? 'Akun'} ${formatQty(allocation.targetUnits, stack)}`;
-                            })
-                            .join(' · ')}
-                        </div>
-                      ) : null}
-                    </>
-                  }
-                />
-              );
-            })}
-            {activeOrders.length > visibleOrders.length ? (
-              <Link to="/orders" className="btn btn-secondary btn-block">
-                Lihat semua {activeOrders.length} pesanan aktif <Icon name="arrowRight" size={16} />
+      <div className="bento-layout">
+        <section className="stack bento-primary">
+          <div className="section-head">
+            <h2>Target hari ini</h2>
+            {orders.length > 0 ? (
+              <Link to="/orders" className="link-btn">
+                Semua pesanan <Icon name="chevronRight" size={15} />
               </Link>
             ) : null}
           </div>
-        )}
-      </section>
 
-      <section className="stack">
-        <div className="section-head">
-          <h2>Target stok sendiri</h2>
-          <Button size="sm" variant="soft" icon="plus" onClick={() => setTargetModal({ target: null })} data-testid="add-stock-target">
-            Tambah target
-          </Button>
-        </div>
-
-        {stockTargets.length === 0 ? (
-          <div className="empty" style={{ padding: '22px 16px' }}>
-            <div className="empty-icon">
-              <Icon name="target" size={24} />
-            </div>
-            <h3>Belum ada target stok</h3>
-            <p>
-              Tetapkan item yang ingin dikumpulkan. Progres dihitung otomatis dari catatan farming sejak target dibuat.
-            </p>
-            <Button size="sm" variant="soft" icon="plus" onClick={() => setTargetModal({ target: null })}>
-              Tambah target stok
-            </Button>
-          </div>
-        ) : (
-          <div className="card">
-            {stockTargets.map((target) => {
-              const item = items.find((candidate) => candidate.id === target.itemId) ?? null;
-              const stack = item?.stackSize ?? null;
-              const displayName = item ? itemDisplayName(item, language) : `Item #${target.itemId}`;
-              const progress = derived.targetProgress.get(target.id) ?? 0;
-              const reached = progress >= target.targetUnits;
-              return (
-                <div className="target-line" key={target.id} data-testid="stock-target-row">
-                  <ItemAvatar name={displayName} origin={item?.origin} />
-                  <div className="grow stack-sm" style={{ gap: 6 }}>
-                    <div className="row-between wrap gap-sm">
-                      <span className="strong">{displayName}</span>
-                      <span className="small muted numeric">
-                        {formatQty(progress, stack)} / {formatQty(target.targetUnits, stack)}
-                      </span>
-                    </div>
-                    <ProgressBar
-                      thin
-                      value={progress}
-                      max={target.targetUnits}
-                      tone={reached ? 'teal' : 'amber'}
-                      label={`Progres target ${item ? displayName : 'stok'}`}
-                    />
-                    <div className="row-between wrap gap-sm">
-                      <span className={`small ${reached ? 'strong' : 'muted'}`}>
-                        {reached ? 'Target tercapai!' : target.note ? target.note : 'Terus farming item ini'}
-                      </span>
-                      <span className="row gap-xs">
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon="edit"
-                          onClick={() => setTargetModal({ target })}
-                          aria-label={`Ubah target ${item ? displayName : ''}`}
-                        />
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          icon="trash"
-                          onClick={() => setDeleteTargetId(target.id)}
-                          aria-label={`Hapus target ${item ? displayName : ''}`}
-                        />
-                      </span>
-                    </div>
-                  </div>
+          {activeOrders.length === 0 ? (
+            <EmptyState
+              icon="users"
+              title="Belum ada pelanggan"
+              description={
+                customers.length === 0
+                  ? 'Tambahkan pelanggan lalu buat pesanan pertama. Pesanan aktif akan muncul di sini lengkap dengan saran pembagian untuk tiap akun farming.'
+                  : 'Belum ada pesanan aktif. Buat pesanan baru untuk pelanggan, atau tetapkan target stok sendiri di samping.'
+              }
+              action={
+                <div className="btn-group" style={{ justifyContent: 'center' }}>
+                  {customers.length === 0 ? (
+                    <Button variant="amber" icon="userPlus" onClick={() => navigate('/customers')}>
+                      Tambah Pelanggan
+                    </Button>
+                  ) : (
+                    <Button variant="amber" icon="plus" onClick={() => setOrderFormOpen(true)}>
+                      Buat Pesanan
+                    </Button>
+                  )}
+                  <Button variant="secondary" icon="sprout" onClick={() => setFarmingPreset({})}>
+                    Catat Farming
+                  </Button>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+              }
+            />
+          ) : (
+            <div className="order-list">
+              {visibleOrders.map((order) => {
+                const savedAllocations = allocations.filter((allocation) => allocation.orderId === order.id);
+                const item = items.find((candidate) => candidate.id === order.itemId) ?? null;
+                const stack = effectiveStackSize(item, order);
+                return (
+                  <OrderCard
+                    key={order.id}
+                    order={order}
+                    onDeliver={(o) => setDeliveryOrderId(o.id)}
+                    extra={
+                      <>
+                        <SuggestionBox
+                          order={order}
+                          onApply={() => void applySuggestion(order.id)}
+                          applying={applyingOrderId === order.id}
+                        />
+                        {savedAllocations.length > 0 ? (
+                          <div className="hint">
+                            Target tersimpan:{' '}
+                            {savedAllocations
+                              .map((allocation) => {
+                                const account = accounts.find((a) => a.id === allocation.accountId);
+                                return `${account?.name ?? 'Akun'} ${formatQty(allocation.targetUnits, stack)}`;
+                              })
+                              .join(' · ')}
+                          </div>
+                        ) : null}
+                      </>
+                    }
+                  />
+                );
+              })}
+              {activeOrders.length > visibleOrders.length ? (
+                <Link to="/orders" className="btn btn-secondary btn-block">
+                  Lihat semua {activeOrders.length} pesanan aktif <Icon name="arrowRight" size={16} />
+                </Link>
+              ) : null}
+            </div>
+          )}
+        </section>
+
+        <div className="stack bento-side">
+          <section className="card stack-sm" aria-label="Ringkasan stok storage dan gift">
+            <div className="row-between wrap gap-xs">
+              <h2 className="card-title">
+                <Icon name="accounts" size={17} /> Status stok akun
+              </h2>
+              <Link to="/accounts" className="link-btn small">
+                Kelola <Icon name="chevronRight" size={14} />
+              </Link>
+            </div>
+            <div className="stock-overview-pair">
+              <div className="stock-overview-box is-storage">
+                <span className="stock-pill-label">
+                  <Icon name="package" size={12} /> Storage
+                </span>
+                <strong className="numeric">{stockHighlight.storageTypes}</strong>
+                <span className="tiny muted">item siap pakai</span>
+              </div>
+              <div className={`stock-overview-box${stockHighlight.pendingGiftSends > 0 ? ' is-gift' : ''}`}>
+                <span className="stock-pill-label">
+                  <Icon name="gift" size={12} /> Gift tertunda
+                </span>
+                <strong className="numeric">{formatNumber(stockHighlight.pendingGiftSends, { integer: true })}</strong>
+                <span className="tiny muted">kiriman menunggu</span>
+              </div>
+            </div>
+          </section>
+
+          <section className="stack-sm">
+            <div className="section-head" style={{ marginBottom: 0 }}>
+              <h2>Target stok sendiri</h2>
+              <Button size="sm" variant="soft" icon="plus" onClick={() => setTargetModal({ target: null })} data-testid="add-stock-target">
+                Tambah
+              </Button>
+            </div>
+
+            {stockTargets.length === 0 ? (
+              <div className="empty" style={{ padding: '22px 16px' }}>
+                <div className="empty-icon">
+                  <Icon name="target" size={24} />
+                </div>
+                <h3>Belum ada target stok</h3>
+                <p>
+                  Tetapkan item yang ingin dikumpulkan. Progres dihitung otomatis dari catatan farming sejak target dibuat.
+                </p>
+                <Button size="sm" variant="soft" icon="plus" onClick={() => setTargetModal({ target: null })}>
+                  Tambah target stok
+                </Button>
+              </div>
+            ) : (
+              <div className="card">
+                {stockTargets.map((target) => {
+                  const item = items.find((candidate) => candidate.id === target.itemId) ?? null;
+                  const stack = item?.stackSize ?? null;
+                  const displayName = item ? itemDisplayName(item, language) : `Item #${target.itemId}`;
+                  const progress = derived.targetProgress.get(target.id) ?? 0;
+                  const reached = progress >= target.targetUnits;
+                  return (
+                    <div className="target-line" key={target.id} data-testid="stock-target-row">
+                      <ItemAvatar name={displayName} origin={item?.origin} />
+                      <div className="grow stack-sm" style={{ gap: 6 }}>
+                        <div className="row-between wrap gap-sm">
+                          <span className="strong">{displayName}</span>
+                          <span className="small muted numeric">
+                            {formatQty(progress, stack)} / {formatQty(target.targetUnits, stack)}
+                          </span>
+                        </div>
+                        <ProgressBar
+                          thin
+                          value={progress}
+                          max={target.targetUnits}
+                          tone={reached ? 'teal' : 'amber'}
+                          label={`Progres target ${item ? displayName : 'stok'}`}
+                        />
+                        <div className="row-between wrap gap-sm">
+                          <span className={`small ${reached ? 'strong' : 'muted'}`}>
+                            {reached ? 'Target tercapai!' : target.note ? target.note : 'Terus farming item ini'}
+                          </span>
+                          <span className="row gap-xs">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon="edit"
+                              onClick={() => setTargetModal({ target })}
+                              aria-label={`Ubah target ${item ? displayName : ''}`}
+                            />
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              icon="trash"
+                              onClick={() => setDeleteTargetId(target.id)}
+                              aria-label={`Hapus target ${item ? displayName : ''}`}
+                            />
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
 
       {farmingPreset ? (
         <FarmingModal

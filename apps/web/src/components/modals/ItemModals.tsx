@@ -80,7 +80,7 @@ export function ItemDetailModal({
       ? 'Item komunitas yang sudah disetujui admin. Tersedia untuk semua pengguna dan tetap bisa dipakai offline di perangkat ini.'
       : item.origin === 'private'
         ? 'Item pribadi dari data versi lama. Usulkan ulang agar tersedia untuk semua pemain.'
-        : 'Item bawaan dari database Toram Tracker (sumber Toram Nexus).';
+        : 'Item bawaan dari katalog Toram Tracker.';
 
   const hasSellPrice = item.sellPrice !== null && item.sellPrice >= 0;
   const inactive = item.active === false;
@@ -138,12 +138,6 @@ export function ItemDetailModal({
               <span className="k">ID item</span>
               <span className="v mono">#{item.id}</span>
             </div>
-            {item.nexusId ? (
-              <div className="kv">
-                <span className="k">ID Toram Nexus</span>
-                <span className="v mono">{item.nexusId}</span>
-              </div>
-            ) : null}
             <div className="kv">
               <span className="k">Nama Inggris</span>
               <span className="v wrap-anywhere">{item.name}</span>
@@ -549,7 +543,7 @@ export function SubmissionModal({
             maxLength={LIMITS.submissionNoteMax}
             value={note}
             onChange={(event) => setNote(event.target.value)}
-            placeholder="mis. ukuran stack dari Toram Nexus terbaru"
+            placeholder="mis. ukuran stack terbaru dari dalam game"
             data-testid="submission-note"
           />
         </Field>

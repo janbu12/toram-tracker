@@ -79,6 +79,27 @@ export function AccountsPage() {
   const overviews = useMemo(() => buildAccountOverviews(accounts, items, derived), [accounts, items, derived]);
   const overviewByAccount = useMemo(() => new Map(overviews.map((o) => [o.account.id, o])), [overviews]);
 
+  const summary = useMemo(() => {
+    let farmingCount = 0;
+    let gudangCount = 0;
+    let storageEntries = 0;
+    let pendingGiftEntries = 0;
+    let pendingGiftSends = 0;
+    for (const account of activeAccounts) {
+      if (account.role === 'farming') farmingCount += 1;
+      else gudangCount += 1;
+      const stocks = overviewByAccount.get(account.id)?.stocks ?? [];
+      for (const stock of stocks) {
+        if (stock.stockUnits > 0) storageEntries += 1;
+        if (stock.pendingGiftUnits > 0) {
+          pendingGiftEntries += 1;
+          pendingGiftSends += stock.pendingGiftSends;
+        }
+      }
+    }
+    return { farmingCount, gudangCount, storageEntries, pendingGiftEntries, pendingGiftSends };
+  }, [activeAccounts, overviewByAccount]);
+
   const visible = filter === 'aktif' ? activeAccounts : archivedAccounts;
 
   async function confirmArchive() {
@@ -148,9 +169,26 @@ export function AccountsPage() {
                       : 'Akun gudang: menyimpan stok hasil transfer dan bisa mengirim pesanan.'}
             </div>
             {!isFarming ? (
-              <div className="small muted" role="status" data-testid="account-gift-inbox-count">
-                Inbox gift: {pendingGiftSends}/{MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman menunggu · kapasitas tersisa{' '}
-                {MAX_PENDING_GIFTS_PER_ACCOUNT - pendingGiftSends}
+              <div className={`inbox-meter${pendingGiftSends >= MAX_PENDING_GIFTS_PER_ACCOUNT ? ' is-full' : pendingGiftSends > 0 ? ' has-pending' : ''}`} role="status" data-testid="account-gift-inbox-count">
+                <div className="row-between wrap gap-xs small">
+                  <span className="strong">
+                    <Icon name="gift" size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
+                    Inbox gift belum diambil
+                  </span>
+                  <span className="mono">
+                    {pendingGiftSends}/{MAX_PENDING_GIFTS_PER_ACCOUNT} kiriman
+                  </span>
+                </div>
+                <ProgressBar
+                  thin
+                  value={Math.min(pendingGiftSends, MAX_PENDING_GIFTS_PER_ACCOUNT)}
+                  max={MAX_PENDING_GIFTS_PER_ACCOUNT}
+                  tone={pendingGiftSends >= MAX_PENDING_GIFTS_PER_ACCOUNT ? 'red' : pendingGiftSends > 0 ? 'amber' : 'teal'}
+                  label={`Inbox gift ${account.name}`}
+                />
+                <div className="tiny muted">
+                  Kapasitas tersisa {formatNumber(Math.max(0, MAX_PENDING_GIFTS_PER_ACCOUNT - pendingGiftSends), { integer: true })} kiriman · tidak reset berkala
+                </div>
               </div>
             ) : null}
           </div>
@@ -268,69 +306,80 @@ export function AccountsPage() {
                 const displayName = item ? itemDisplayName(item, language) : `Item #${stock.itemId}`;
                 return (
                   <div className="stock-row" key={stock.itemId} data-testid="account-stock-row" data-item-id={stock.itemId}>
-                    <div className="row gap-sm grow" style={{ minWidth: 0 }}>
-                      <ItemAvatar name={displayName} origin={item?.origin} size={34} />
-                      <div className="grow" style={{ minWidth: 0 }}>
-                        <div className="strong wrap-anywhere">{displayName}</div>
-                        <div className="small muted">
-                          {stock.reservedUnits > 0
-                            ? `Storage: ${formatQty(stock.stockUnits, stack)} · dipesan ${formatQty(stock.reservedUnits, stack)} · bebas ${formatQty(stock.unreservedUnits, stack)}`
-                            : `Storage: ${formatQty(stock.stockUnits, stack)}`}
-                          {stock.pendingGiftUnits > 0
-                            ? ` · Gift belum diambil: ${stock.pendingGiftSends} kiriman · ${formatQty(stock.pendingGiftUnits, stack)}`
-                            : ''}
+                    <div className="stock-main">
+                      <div className="row gap-sm" style={{ minWidth: 0 }}>
+                        <ItemAvatar name={displayName} origin={item?.origin} size={34} />
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <div className="strong wrap-anywhere">{displayName}</div>
+                          <div className="stock-pills">
+                            <span className="stock-pill is-storage" data-testid="stock-pill-storage">
+                              <Icon name="package" size={12} />
+                              <span className="stock-pill-label">Storage</span>
+                              <b className="numeric">{formatQty(stock.stockUnits, stack)}</b>
+                              {stock.reservedUnits > 0 ? (
+                                <span className="stock-pill-sub">
+                                  · bebas {formatQty(stock.unreservedUnits, stack)} · dipesan {formatQty(stock.reservedUnits, stack)}
+                                </span>
+                              ) : null}
+                            </span>
+                            {stock.pendingGiftUnits > 0 ? (
+                              <span className="stock-pill is-gift" data-testid="stock-pill-gift">
+                                <Icon name="gift" size={12} />
+                                <span className="stock-pill-label">Gift tertunda</span>
+                                <b className="numeric">{formatQty(stock.pendingGiftUnits, stack)}</b>
+                                <span className="stock-pill-sub">· {stock.pendingGiftSends} kiriman</span>
+                              </span>
+                            ) : null}
+                          </div>
                         </div>
                       </div>
                     </div>
-                    <div className="row gap-xs">
-                      <span className="strong nowrap numeric">{formatQty(stock.stockUnits, stack)}</span>
-                      {!archived ? (
-                        <>
-                          {account.role === 'gudang' && stock.unreservedUnits > 0 ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon="gift"
-                              onClick={() => setMarkGiftPreset({ accountId: account.id, itemId: stock.itemId })}
-                              aria-label={`Tandai ${item ? displayName : 'item'} sebagai gift belum diambil`}
-                              data-testid="account-stock-mark-gift"
-                            >
-                              Tandai Gift
-                            </Button>
-                          ) : null}
-                          {stock.pendingGiftUnits > 0 ? (
-                            <Button
-                              size="sm"
-                              variant="soft"
-                              icon="gift"
-                              onClick={() => setClaimGiftPreset({ accountId: account.id, itemId: stock.itemId })}
-                              aria-label={`Ambil gift ${item ? displayName : 'item'} ke storage ${account.name}`}
-                              data-testid="account-stock-claim-gift"
-                            >
-                              Ambil
-                            </Button>
-                          ) : null}
-                          {isFarming ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              icon="sprout"
-                              onClick={() => setFarmingPreset({ accountId: account.id, itemId: stock.itemId })}
-                              aria-label={`Catat farming ${item ? displayName : 'item'} di ${account.name}`}
-                              data-testid="account-stock-farm"
-                            />
-                          ) : null}
+                    {!archived ? (
+                      <div className="stock-actions">
+                        {account.role === 'gudang' && stock.unreservedUnits > 0 ? (
                           <Button
                             size="sm"
                             variant="ghost"
-                            icon="sliders"
-                            onClick={() => setCorrectionPreset({ accountId: account.id, itemId: stock.itemId })}
-                            aria-label={`Koreksi stok ${item ? displayName : 'item'} di ${account.name}`}
-                            data-testid="account-stock-correct"
+                            icon="gift"
+                            onClick={() => setMarkGiftPreset({ accountId: account.id, itemId: stock.itemId })}
+                            aria-label={`Tandai ${item ? displayName : 'item'} sebagai gift belum diambil`}
+                            data-testid="account-stock-mark-gift"
+                          >
+                            Tandai Gift
+                          </Button>
+                        ) : null}
+                        {stock.pendingGiftUnits > 0 ? (
+                          <Button
+                            size="sm"
+                            variant="soft"
+                            icon="gift"
+                            onClick={() => setClaimGiftPreset({ accountId: account.id, itemId: stock.itemId })}
+                            aria-label={`Ambil gift ${item ? displayName : 'item'} ke storage ${account.name}`}
+                            data-testid="account-stock-claim-gift"
+                          >
+                            Ambil Gift
+                          </Button>
+                        ) : null}
+                        {isFarming ? (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            icon="sprout"
+                            onClick={() => setFarmingPreset({ accountId: account.id, itemId: stock.itemId })}
+                            aria-label={`Catat farming ${item ? displayName : 'item'} di ${account.name}`}
+                            data-testid="account-stock-farm"
                           />
-                        </>
-                      ) : null}
-                    </div>
+                        ) : null}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          icon="sliders"
+                          onClick={() => setCorrectionPreset({ accountId: account.id, itemId: stock.itemId })}
+                          aria-label={`Koreksi stok ${item ? displayName : 'item'} di ${account.name}`}
+                          data-testid="account-stock-correct"
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 );
               })}
@@ -402,6 +451,36 @@ export function AccountsPage() {
         />
       ) : (
         <>
+          <section className="bento-kpis" aria-label="Ringkasan akun dan jenis stok">
+            <div className="bento-kpi">
+              <div className="bento-kpi-label">
+                <Icon name="accounts" size={14} /> Akun aktif
+              </div>
+              <div className="bento-kpi-value numeric">{activeAccounts.length}</div>
+              <div className="bento-kpi-sub">
+                {summary.farmingCount} farming · {summary.gudangCount} gudang
+              </div>
+            </div>
+            <div className="bento-kpi is-storage">
+              <div className="bento-kpi-label">
+                <Icon name="package" size={14} /> Stok Storage
+              </div>
+              <div className="bento-kpi-value numeric">{summary.storageEntries}</div>
+              <div className="bento-kpi-sub">jenis item siap pakai</div>
+            </div>
+            <div className={`bento-kpi${summary.pendingGiftSends > 0 ? ' is-gift' : ''}`}>
+              <div className="bento-kpi-label">
+                <Icon name="gift" size={14} /> Gift tertunda
+              </div>
+              <div className="bento-kpi-value numeric">{formatNumber(summary.pendingGiftSends, { integer: true })}</div>
+              <div className="bento-kpi-sub">
+                {summary.pendingGiftSends > 0
+                  ? `kiriman di ${summary.pendingGiftEntries} jenis item belum diambil`
+                  : 'tidak ada gift menunggu'}
+              </div>
+            </div>
+          </section>
+
           <div className="chips" role="tablist" aria-label="Filter akun">
             <button
               type="button"

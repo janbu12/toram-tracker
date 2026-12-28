@@ -1,8 +1,12 @@
 # Toram Tracker — Implementation Summary
 
+> **Status terbaru — 27 Desember 2026:** dokumen ini mempertahankan ringkasan MVP historis di bawah. Implementasi saat ini juga memiliki deployment Vercel dengan Neon Postgres, login Google, aplikasi admin terpisah, dan sistem desain di [`doc/DESIGN.md`](doc/DESIGN.md). Seed katalog/game dan data bisnis pilihan dari Development telah dimasukkan ke Neon Production secara aditif; data Production yang sudah ada dipertahankan dan sesi Development tidak dipindahkan. Rincian konfigurasi dan langkah kerja saat ini ada di [`README.md`](README.md) dan [`doc/PRD_Toram_Tracker_v0.4.md`](doc/PRD_Toram_Tracker_v0.4.md).
+>
+> Implementasi tema Terminal/Samudra/Violet beserta perbaikan aksesibilitas dialog berada pada branch `feat/devlog-design-system` (commit `abbb81a`); branch telah dipush, PR belum dibuat. Typecheck semua workspace, 34 tes web, build web/admin, dan smoke check browser tema telah lulus.
+
 ## Overview
 
-Toram Tracker is an offline-first PWA (Indonesian UI) for multi-account Toram Online spina farmers. Implemented per PRD v0.2: multi-account farming/gudang with 30-Day Ticket tracking, gift quota that resets at 03:00 WIB, orders and partial deliveries, stock ledger with undo, farming → gudang transfers, shared item catalog (8,490 seed items), community item submissions with captcha + proof, and admin approval.
+The original MVP summary below reflects the earlier PRD v0.2 implementation snapshot. Its SQLite-era architecture, test counts, and seed totals are historical and are superseded by the current status above and the linked project documentation.
 
 ## Final Status
 

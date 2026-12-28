@@ -186,7 +186,9 @@ Hasil penelusuran singkat. Sumbernya terbatas dan sebagian sudah lama, jadi perl
 
 ## Rancangan teknis
 
-Implementasi saat ini memakai PWA React, server Fastify, dan SQLite. Target deployment berikutnya adalah satu project Vercel dengan Neon Postgres sebagai database utama dan Cloudflare R2 untuk file upload. Fastify akan dijalankan melalui Vercel Functions; routing publik memakai `/api/*` untuk API, `/admin/*` untuk panel admin, dan path lainnya untuk aplikasi pemain. IndexedDB di device tetap menjadi salinan offline dan antrean sinkronisasi, bukan sumber data utama. Salinan katalog item di device bersifat baca saja dan diperbarui dari server. Login memakai Google OpenID Connect dan token Google diverifikasi di server.
+Implementasi saat ini memakai PWA React, server Fastify, Neon Postgres di deployment, serta SQLite untuk lokal dan pengujian. Vercel melayani API pada `/api/*`, panel admin terpisah pada `/admin/`, dan aplikasi pemain pada path lainnya. IndexedDB di device tetap menjadi salinan offline dan antrean sinkronisasi, bukan sumber data utama. Salinan katalog item di device bersifat baca saja dan diperbarui dari server. Login memakai Google OpenID Connect dan token Google diverifikasi di server. File bukti menggunakan Cloudflare R2.
+
+Sistem desain aplikasi pemain dan admin didokumentasikan di [`DESIGN.md`](DESIGN.md). Implementasinya menyediakan tema gelap Terminal sebagai default, serta Samudra dan Violet; pilihan disimpan per perangkat dan dibaca kedua aplikasi.
 
 | Entitas | Kolom utama |
 | --- | --- |
@@ -206,7 +208,9 @@ Stok, progres, dan kuota dihitung dari Ledger agar tidak ada angka ganda yang bi
 
 ## Rencana migrasi dan deployment
 
-Migrasi database dan deployment masih berlangsung. Lapisan database async untuk SQLite dan Neon Postgres serta skema Postgres idempoten sudah tersedia. Data SQLite lokal telah dicadangkan dan disalin ke branch Neon `development`; jumlah baris sudah diverifikasi dan 14 foreign key untuk relasi kolom langsung sudah ditambahkan, sementara production tidak diubah. Constraint memakai `ON DELETE RESTRICT`; referensi yang tersimpan di JSON tetap tidak ternormalisasi. SQLite tetap menjadi default lokal; deployment Vercel diwajibkan memakai Postgres. Service R2 dan upload bukti dari UI sudah tersedia; CORS bucket telah diatur untuk origin lokal Vite.
+**Status per 27 Desember 2026:** baseline migrasi dan cutover Production sudah selesai. Lapisan database async mendukung SQLite untuk lokal/pengujian dan Neon Postgres untuk deployment; skema Postgres serta constraint foreign key sudah tersedia. Data seed katalog/game telah diimpor ke branch Production Neon. Data akun dan transaksi dari Development digabung tanpa mengganti data Production: user dipadankan berdasarkan identitas Google, akun baru ditambahkan, kunci transaksi yang bentrok diperiksa, dan sessions Development tidak dipindahkan. Snapshot Production dibuat sebelum perubahan.
+
+Deployment Vercel melayani aplikasi pemain, API, dan panel admin terpisah. Masalah routing halaman `/admin/` yang sebelumnya menghasilkan 404 sudah diperbaiki. Login Google sudah berjalan menurut verifikasi pemilik aplikasi. Service R2 dan upload bukti dari UI tersedia; CORS bucket telah diatur untuk origin lokal Vite. SQLite tetap menjadi default lokal, sedangkan deployment Vercel diwajibkan memakai Postgres. Referensi yang disimpan di dalam JSON masih belum dinormalisasi.
 
 ### Target layanan dan batas paket gratis
 
@@ -217,12 +221,12 @@ Migrasi database dan deployment masih berlangsung. Lapisan database async untuk 
 
 ### Tahapan
 
-1. **Audit dan backup:** inventarisasi tabel, query, transaksi, constraint SQLite, sesi, dan bukti upload. Buat salinan database SQLite yang dapat dipulihkan sebelum migrasi.
-2. **Migrasi lapisan database (berjalan):** akses service dan route sudah dipindahkan ke interface async dengan adapter SQLite untuk lokal/tes dan driver Postgres untuk Neon. Skema, 14 foreign key, dan query katalog sudah diuji pada branch `development`; masih perlu uji alur aplikasi lengkap di deployment preview.
-3. **Penyimpanan file R2:** buat bucket privat dan akses S3-compatible dari server. Terapkan validasi ukuran/jenis file, key acak yang tidak memakai nama file pengguna, URL upload/download bertanda tangan, serta kebijakan CORS yang hanya mengizinkan domain aplikasi.
-4. **Impor data SQLite (selesai untuk development):** CLI melakukan dry-run, membuat backup SQLite konsisten, menolak target yang tidak ditandai development atau tidak kosong, lalu menyalin seluruh tabel dan memverifikasi jumlah baris dalam transaksi. Data sudah diverifikasi pada branch Neon `development`; production tidak diubah. Backup lokal diabaikan Git dan disimpan berdampingan dengan database SQLite.
-5. **Konfigurasi Vercel:** `vercel.json` mendefinisikan tiga Services: admin Vite pada `/admin`, server Fastify pada `/api`, dan web Vite sebagai catch-all. Browser memakai URL API same-origin; belum ada panggilan server-side antarlayanan sehingga service bindings tidak diperlukan. Konfigurasi ini belum diuji melalui `vercel dev` atau deployment preview. Isi environment variable production dan preview secara terpisah: `DATABASE_DRIVER=postgres`, `DATABASE_URL` hanya untuk production, `DATABASE_URL_DEVELOPMENT` untuk preview, serta kredensial R2 dan Google OAuth. Jangan commit nilai rahasia.
-6. **Uji preview dan cutover:** verifikasi login, isolasi data per pengguna, sinkronisasi/offline, histori ledger, batas inbox gift, serta upload dan pembacaan bukti. Setelah lolos, impor salinan SQLite terakhir, alihkan traffic ke Vercel, dan pertahankan backup SQLite sampai operasi production terverifikasi.
+1. **Audit dan backup (selesai):** skema dan tabel ditinjau sebelum migrasi; snapshot Neon Production dibuat sebelum impor.
+2. **Migrasi lapisan database (selesai):** akses service dan route memakai interface async dengan adapter SQLite untuk lokal/tes dan driver Postgres untuk Neon. Skema serta constraint foreign key telah diuji.
+3. **Penyimpanan file R2 (tersedia):** server memakai bucket S3-compatible privat dengan validasi upload dan URL bertanda tangan; CORS lokal Vite sudah dikonfigurasi.
+4. **Impor data (selesai untuk Development dan Production):** SQLite lokal telah diimpor ke Development. Katalog kanonis dari `doc/` dan data bisnis yang dipilih dari Development telah ditambahkan ke Production secara aditif; user Production yang sudah ada dipertahankan, data Development tidak menggantikan Production, dan sessions tidak disalin.
+5. **Konfigurasi Vercel (selesai):** `vercel.json` mendefinisikan tiga Services: admin Vite pada `/admin`, server Fastify pada `/api`, dan web Vite sebagai catch-all. Perbaikan routing `/admin/` sudah masuk ke `main`. Production memakai `DATABASE_DRIVER=postgres` dan `DATABASE_URL`; local/preview memakai `DATABASE_URL_DEVELOPMENT`. Nilai rahasia hanya disimpan di konfigurasi environment, bukan repository.
+6. **Uji preview dan cutover (baseline selesai):** deployment Production sudah melayani login Google dan halaman admin. Lanjutkan smoke test alur pemain/admin, sinkronisasi multi-device/offline, dan upload bukti setelah perubahan aplikasi; pantau backup serta penggunaan Neon/R2.
 
 ### Kriteria selesai migrasi
 

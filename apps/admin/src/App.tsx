@@ -15,6 +15,8 @@ import type {
   LocalItem,
   ProposedItemFields,
 } from '@toram/core';
+import { readTheme, saveTheme, THEME_OPTIONS } from './theme.js';
+import type { Theme } from './theme.js';
 import {
   ApiError,
   adminLogout,
@@ -72,6 +74,12 @@ export function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [tab, setTab] = useState<Tab>('dashboard');
+  const [theme, setTheme] = useState<Theme>(() => readTheme());
+
+  function chooseTheme(next: Theme) {
+    setTheme(next);
+    saveTheme(next);
+  }
 
   useEffect(() => {
     void Promise.all([getAuthConfig(), getAdminSession()])
@@ -116,6 +124,22 @@ export function App() {
             </button>
           ))}
         </nav>
+        <div className="admin-theme-strip" role="radiogroup" aria-label="Tema warna">
+          {THEME_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="radio"
+              aria-checked={theme === option.id}
+              className={`admin-theme-btn${theme === option.id ? ' active' : ''}`}
+              onClick={() => chooseTheme(option.id)}
+              title={option.name}
+            >
+              <span className="admin-theme-dot" style={{ background: option.color }} aria-hidden="true" />
+              <span>{option.name}</span>
+            </button>
+          ))}
+        </div>
         <a className="player-link" href="/">Aplikasi Pemain</a>
         <button className="logout" onClick={() => void adminLogout(csrf).then(setAuth).catch((err) => setError(errorText(err)))}>Keluar</button>
       </aside>

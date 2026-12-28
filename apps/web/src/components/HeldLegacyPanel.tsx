@@ -144,7 +144,7 @@ function HeldItemCard({ item, dataCount }: { item: HeldLegacyItem; dataCount: nu
           <Button
             size="sm"
             variant="primary"
-            icon={auth.authenticated ? 'upload' : 'logout'}
+            icon={auth.authenticated ? 'upload' : 'logIn'}
             onClick={() => void handleSubmit()}
             loading={busy === 'submit'}
             disabled={busy !== null || (auth.authenticated && !online)}

@@ -188,6 +188,47 @@ export function searchItems<T extends SearchableItem>(
   return scored.slice(0, limit).map((s) => s.item);
 }
 
+export interface BrowseItemsOptions {
+  language?: 'id' | 'en';
+  stackFilter?: 'all' | 'with_stack' | 'without_stack';
+  type?: string;
+}
+
+/**
+ * Saring dan urutkan seluruh katalog item (termasuk item bawaan/seed) tanpa
+ * memotong hasil, sehingga halaman daftar item dapat menampilkan paginasi penuh.
+ */
+export function browseItems<T extends SearchableItem>(
+  items: readonly T[],
+  query: string,
+  options: BrowseItemsOptions = {},
+): T[] {
+  const language = options.language ?? 'id';
+  const stackFilter = options.stackFilter ?? 'all';
+  const typeFilter = options.type && options.type !== 'all' ? options.type : null;
+  const q = normalizeText(query);
+
+  const filtered = items.filter((item) => {
+    if (item.active === false) return false;
+    if (stackFilter === 'with_stack' && item.stackSize === null) return false;
+    if (stackFilter === 'without_stack' && item.stackSize !== null) return false;
+    if (typeFilter && item.type !== typeFilter) return false;
+    return true;
+  });
+
+  if (!q) {
+    const originRank = (o: T['origin']): number => (o === 'community' ? 0 : o === 'private' ? 1 : 2);
+    return filtered.sort((a, b) => {
+      if (a.origin !== b.origin) return originRank(a.origin) - originRank(b.origin);
+      const byName = itemDisplayName(a, language).localeCompare(itemDisplayName(b, language), 'id');
+      if (byName !== 0) return byName;
+      return a.id - b.id;
+    });
+  }
+
+  return searchItems(filtered, query, filtered.length, language);
+}
+
 /** Item dengan nama mirip (untuk peringatan usulan ganda; cocok dua bahasa). */
 export function findSimilarItems<T extends SearchableItem>(
   items: readonly T[],
