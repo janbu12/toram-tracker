@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatCustomerSummary, formatSpina, getOrderDerived, orderSummaryLine } from '@toram/core';
+import { effectiveStackSize, formatCustomerSummary, formatSpina, getOrderDerived, itemDisplayName, orderSummaryLine } from '@toram/core';
 import type { Customer, SummaryOrder } from '@toram/core';
 import { Icon } from '../components/Icons.js';
 import { Button, DueBadge, EmptyState, PageHeader, StatusBadge } from '../components/ui.js';
@@ -13,6 +13,7 @@ export function CustomersPage() {
   const orders = useAppStore((s) => s.orders);
   const items = useAppStore((s) => s.items);
   const derived = useAppStore((s) => s.derived);
+  const language = useAppStore((s) => s.settings.language);
   const now = useAppStore((s) => s.now);
   const toast = useAppStore((s) => s.toast);
 
@@ -30,11 +31,15 @@ export function CustomersPage() {
       list.push({
         order,
         derived: { deliveredUnits: info.deliveredUnits, remainingUnits: info.remainingUnits, status: info.status },
-        item: { id: item.id, name: item.name, stackSize: item.stackSize },
+        item: {
+          id: item.id,
+          name: itemDisplayName(item, language),
+          stackSize: effectiveStackSize(item, order),
+        },
       });
     }
     return list;
-  }, [orders, items, derived]);
+  }, [orders, items, derived, language]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLocaleLowerCase('id-ID');

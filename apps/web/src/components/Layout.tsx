@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
-import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import { APP_NAME, APP_VERSION, formatWibDateTime } from '@toram/core';
 import { Icon } from './Icons.js';
 import type { IconName } from './Icons.js';
+import { ThemePopover, ThemeStrip } from './ThemeSwitcher.js';
 import { ToastViewport } from './ui.js';
 import { pendingMutationCount, useAppStore } from '../store/appStore.js';
 import { useUiStore } from '../store/uiStore.js';
@@ -18,15 +19,13 @@ interface NavItem {
 const MAIN_NAV: NavItem[] = [
   { to: '/', label: 'Beranda', icon: 'home', end: true },
   { to: '/orders', label: 'Pesanan', icon: 'orders' },
+  { to: '/customers', label: 'Pelanggan', icon: 'users' },
   { to: '/accounts', label: 'Akun', icon: 'accounts' },
   { to: '/items', label: 'Item', icon: 'package' },
-  { to: '/customers', label: 'Pelanggan', icon: 'users' },
   { to: '/history', label: 'Histori', icon: 'history' },
 ];
 
-const MORE_NAV: NavItem[] = [
-  { to: '/customers', label: 'Pelanggan', icon: 'users' },
-  { to: '/history', label: 'Histori', icon: 'history' },
+const SYSTEM_NAV: NavItem[] = [
   { to: '/settings', label: 'Pengaturan', icon: 'settings' },
   { to: '/privacy', label: 'Privasi', icon: 'shield' },
 ];
@@ -34,9 +33,32 @@ const MORE_NAV: NavItem[] = [
 const BOTTOM_NAV: NavItem[] = [
   { to: '/', label: 'Beranda', icon: 'home', end: true },
   { to: '/orders', label: 'Pesanan', icon: 'orders' },
+  { to: '/customers', label: 'Pelanggan', icon: 'users' },
   { to: '/accounts', label: 'Akun', icon: 'accounts' },
   { to: '/items', label: 'Item', icon: 'package' },
 ];
+
+const MOBILE_MENU_NAV: NavItem[] = [
+  { to: '/history', label: 'Histori', icon: 'history' },
+  { to: '/settings', label: 'Pengaturan', icon: 'settings' },
+  { to: '/privacy', label: 'Privasi', icon: 'shield' },
+];
+
+const ROUTE_TITLES: Array<{ match: (path: string) => boolean; title: string }> = [
+  { match: (p) => p === '/', title: 'Beranda' },
+  { match: (p) => p.startsWith('/orders/'), title: 'Detail Pesanan' },
+  { match: (p) => p.startsWith('/orders'), title: 'Pesanan' },
+  { match: (p) => p.startsWith('/customers'), title: 'Pelanggan' },
+  { match: (p) => p.startsWith('/accounts'), title: 'Akun' },
+  { match: (p) => p.startsWith('/items'), title: 'Item' },
+  { match: (p) => p.startsWith('/history'), title: 'Histori' },
+  { match: (p) => p.startsWith('/settings'), title: 'Pengaturan' },
+  { match: (p) => p.startsWith('/privacy'), title: 'Privasi' },
+];
+
+function pageTitleFor(pathname: string): string {
+  return ROUTE_TITLES.find((entry) => entry.match(pathname))?.title ?? APP_NAME;
+}
 
 function SideLink({ item, badge }: { item: NavItem; badge?: number }) {
   return (
@@ -48,9 +70,57 @@ function SideLink({ item, badge }: { item: NavItem; badge?: number }) {
   );
 }
 
-function MoreSheet({ open, onClose, pendingCount }: { open: boolean; onClose: () => void; pendingCount: number }) {
+interface MoreSheetProps {
+  open: boolean;
+  onClose: () => void;
+  isAdmin: boolean;
+  authenticated: boolean;
+  userName: string;
+  userEmail: string;
+  syncLabel: string;
+  dotClass: string;
+  catalogCursor: number;
+  lastSyncAt: string | null;
+  syncing: boolean;
+  online: boolean;
+  onLogin: () => void;
+  onSync: () => void;
+}
+
+function MoreSheet({
+  open,
+  onClose,
+  isAdmin,
+  authenticated,
+  userName,
+  userEmail,
+  syncLabel,
+  dotClass,
+  catalogCursor,
+  lastSyncAt,
+  syncing,
+  online,
+  onLogin,
+  onSync,
+}: MoreSheetProps) {
   useEscape(open, onClose);
+  const sheetRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const timer = window.setTimeout(() => sheetRef.current?.focus(), 0);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.clearTimeout(timer);
+      if (prevFocus?.isConnected) prevFocus.focus();
+    };
+  }, [open]);
+
   if (!open) return null;
+
   return (
     <div
       className="more-backdrop"
@@ -59,25 +129,108 @@ function MoreSheet({ open, onClose, pendingCount }: { open: boolean; onClose: ()
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="more-sheet" role="dialog" aria-modal="true" aria-label="Menu lainnya">
+      <div className="more-sheet" role="dialog" aria-modal="true" aria-label="Menu & akun" tabIndex={-1} ref={sheetRef}>
         <div className="handle" />
+        <div className="row-between" style={{ marginBottom: 12 }}>
+          <div className="row gap-sm">
+            <img src="/icon-192.png" alt="" width={28} height={28} style={{ borderRadius: 6 }} />
+            <div>
+              <div className="small strong">{APP_NAME}</div>
+              <div className="tiny muted">v{APP_VERSION}</div>
+            </div>
+          </div>
+          <button type="button" className="btn btn-ghost btn-icon btn-sm" onClick={onClose} aria-label="Tutup menu">
+            <Icon name="x" size={18} />
+          </button>
+        </div>
+
+        <div className="sheet-account">
+          {authenticated ? (
+            <div className="stack-sm">
+              <div className="row gap-sm">
+                <span className="item-avatar" style={{ width: 34, height: 34, fontSize: 13 }} aria-hidden="true">
+                  {(userName || userEmail || '?').slice(0, 1).toUpperCase()}
+                </span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="small strong wrap-anywhere">{userName || 'Pemain'}</div>
+                  <div className="tiny muted wrap-anywhere">{userEmail}</div>
+                </div>
+              </div>
+              <div className="row wrap gap-xs">
+                <NavLink to="/settings" className="btn btn-secondary btn-sm" onClick={onClose}>
+                  <Icon name="settings" size={14} /> Kelola Akun
+                </NavLink>
+                {isAdmin ? (
+                  <a href="/admin" className="btn btn-primary btn-sm" data-testid="mobile-menu-admin-link">
+                    <Icon name="shield" size={14} /> Panel Admin
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="row-between wrap gap-sm">
+              <div>
+                <div className="small strong">Mode tamu</div>
+                <div className="tiny muted">Login Google untuk sinkronisasi</div>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                onClick={() => {
+                  onClose();
+                  onLogin();
+                }}
+                data-testid="mobile-menu-login"
+              >
+                <Icon name="logIn" size={15} /> Masuk
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="sheet-section-label">Menu lainnya</div>
         <div className="more-grid">
-          {MORE_NAV.map((item) => (
+          {MOBILE_MENU_NAV.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               className={({ isActive }) => `more-link${isActive ? ' active' : ''}`}
               onClick={onClose}
             >
-              <Icon name={item.icon} size={19} />
+              <Icon name={item.icon} size={18} />
               <span>{item.label}</span>
-              {item.to === '/items' && pendingCount > 0 ? (
-                <span className="badge badge-amber" style={{ marginLeft: 'auto' }}>
-                  {pendingCount}
-                </span>
-              ) : null}
             </NavLink>
           ))}
+          {isAdmin ? (
+            <a href="/admin" className="more-link more-link-admin">
+              <Icon name="shield" size={18} />
+              <span>Panel Admin</span>
+            </a>
+          ) : null}
+        </div>
+
+        <div className="sheet-section-label">Tema warna</div>
+        <ThemeStrip />
+
+        <div className="sheet-sync">
+          <div className="row-between wrap gap-xs">
+            <div className="sync-line">
+              <span className={`dot ${dotClass}`} />
+              <span className="tiny">{syncLabel}</span>
+            </div>
+            <button
+              type="button"
+              className="link-btn tiny"
+              onClick={onSync}
+              disabled={syncing || !online}
+            >
+              <Icon name="sync" size={13} /> Sinkronkan
+            </button>
+          </div>
+          <div className="tiny muted">
+            Katalog v{catalogCursor}
+            {lastSyncAt ? ` · ${formatWibDateTime(lastSyncAt)}` : ''}
+          </div>
         </div>
       </div>
     </div>
@@ -165,174 +318,209 @@ export function Layout() {
   const openAuthModal = useUiStore((s) => s.openAuthModal);
 
   const pendingCount = pendingSubmissions + pendingMutations;
+  const isAdmin = Boolean(auth.authenticated && auth.user?.role === 'admin');
+  const currentTitle = pageTitleFor(location.pathname);
 
-  // Tutup sheet "Lainnya" setiap kali rute berubah.
+  // Tutup sheet menu setiap kali rute berubah.
   useEffect(() => {
     setMoreOpen(false);
   }, [location.pathname]);
 
-  const catalogSyncing = syncing && !auth.authenticated;
   const dotClass =
     syncing || !online ? 'warn' : syncError || conflictCount > 0 ? 'err' : lastSyncAt ? 'ok' : '';
   const syncLabel = !online
-    ? 'Offline — data lokal aman'
+    ? 'Offline — lokal aman'
     : auth.authenticated
       ? syncing
-        ? 'Menyinkronkan data…'
+        ? 'Menyinkronkan…'
         : conflictCount > 0
-          ? `${conflictCount} konflik perlu diselesaikan`
+          ? `${conflictCount} konflik sinkron`
           : syncError
-            ? 'Sinkron data gagal'
+            ? 'Sinkron gagal'
             : pendingMutations > 0
-              ? `${pendingMutations} perubahan menunggu terkirim`
+              ? `${pendingMutations} belum terkirim`
               : lastSyncAt
-                ? 'Data tersinkron'
+                ? 'Tersinkron'
                 : 'Siap sinkron'
-      : catalogSyncing
-        ? 'Menyinkronkan katalog…'
+      : syncing
+        ? 'Memperbarui katalog…'
         : syncError
           ? 'Sinkron katalog gagal'
-          : 'Mode tamu — data hanya di perangkat ini';
-
-  const catalogLabel = syncing
-    ? 'Menyinkronkan katalog…'
-    : !online
-      ? 'Katalog lokal'
-      : syncError
-        ? 'Sinkron katalog gagal'
-        : lastSyncAt
-          ? 'Katalog tersinkron'
-          : 'Katalog lokal siap';
+          : 'Mode tamu (lokal)';
 
   return (
     <div className="app-frame">
       <a className="skip-link" href="#main-content">
         Lewati ke konten
       </a>
+
       <aside className="sidebar" aria-label="Navigasi utama">
-        <div className="brand">
-          <img src="/icon-192.png" alt="" width={38} height={38} />
+        <Link to="/" className="brand" style={{ textDecoration: 'none', color: 'inherit' }}>
+          <img src="/icon-192.png" alt="" width={34} height={34} />
           <div>
             <div className="brand-name">{APP_NAME}</div>
             <div className="brand-tag">Catatan farmer spina</div>
           </div>
-        </div>
-
-        <div className="card card-flat stack-sm" style={{ padding: '9px 11px', background: 'var(--surface-2)' }} data-testid="account-chip">
-          {auth.authenticated && auth.user ? (
-            <>
-              <div className="row gap-sm" style={{ alignItems: 'center', minWidth: 0 }}>
-                <span className="item-avatar" style={{ width: 30, height: 30, fontSize: 13 }} aria-hidden="true">
-                  {(auth.user.name || auth.user.email || '?').slice(0, 1).toUpperCase()}
-                </span>
-                <div style={{ minWidth: 0 }}>
-                  <div className="small strong wrap-anywhere" data-testid="account-chip-name">
-                    {auth.user.name || 'Pemain'}
-                  </div>
-                  <div className="tiny muted wrap-anywhere">{auth.user.email}</div>
-                </div>
-              </div>
-              <div className="tiny muted">
-                Tersinkron ke akun Google ·{' '}
-                <NavLink to="/settings" className="link-btn">
-                  Kelola akun
-                </NavLink>
-              </div>
-              {auth.user.role === 'admin' ? (
-                <a href="/admin" className="btn btn-secondary btn-sm" data-testid="admin-panel-link">
-                  <Icon name="shield" size={15} /> Buka Panel Admin
-                </a>
-              ) : null}
-            </>
-          ) : (
-            <>
-              <div className="row gap-sm" style={{ alignItems: 'center' }}>
-                <span className="item-avatar" style={{ width: 30, height: 30, fontSize: 13 }} aria-hidden="true">
-                  <Icon name="shield" size={15} />
-                </span>
-                <div style={{ minWidth: 0 }}>
-                  <div className="small strong">Mode tamu</div>
-                  <div className="tiny muted">Data tersimpan lokal</div>
-                </div>
-              </div>
-              {blockedMessage ? (
-                <div className="tiny wrap-anywhere" style={{ color: 'var(--red)' }} role="alert">
-                  {blockedMessage}
-                </div>
-              ) : null}
-              <button
-                type="button"
-                className="btn btn-primary btn-sm"
-                onClick={openAuthModal}
-                data-testid="sidebar-login"
-              >
-                <Icon name="logout" size={15} /> Masuk dengan Google
-              </button>
-            </>
-          )}
-        </div>
+        </Link>
 
         <nav className="side-nav">
+          <div className="side-section first">Utama</div>
           {MAIN_NAV.map((item) => (
             <SideLink key={item.to} item={item} badge={item.to === '/items' ? pendingCount : undefined} />
           ))}
-          <div className="side-section">Lainnya</div>
-          <SideLink item={{ to: '/settings', label: 'Pengaturan', icon: 'settings' }} />
-          <SideLink item={{ to: '/privacy', label: 'Privasi', icon: 'shield' }} />
+
+          <div className="side-section">Sistem</div>
+          {SYSTEM_NAV.map((item) => (
+            <SideLink key={item.to} item={item} />
+          ))}
+          {isAdmin ? (
+            <a href="/admin" className="side-link side-link-admin" data-testid="admin-panel-link">
+              <Icon name="shield" size={18} />
+              <span>Panel Admin</span>
+              <Icon name="external" size={13} style={{ marginLeft: 'auto', opacity: 0.75 }} />
+            </a>
+          ) : null}
         </nav>
+
+        <div className="side-theme">
+          <div className="side-section">Tema</div>
+          <ThemeStrip />
+        </div>
+
         <div className="side-foot">
-          <div className="sync-line" data-testid="sync-status">
-            <span className={`dot ${dotClass}`} />
-            <span>{syncLabel}</span>
+          <div className="row-between gap-xs">
+            <div className="sync-line" data-testid="sync-status">
+              <span className={`dot ${dotClass}`} />
+              <span>{syncLabel}</span>
+            </div>
+            <button
+              type="button"
+              className="btn-sync-icon"
+              onClick={() => void syncCatalog(false)}
+              disabled={syncing || !online}
+              title="Sinkronkan katalog"
+              aria-label="Sinkronkan katalog"
+            >
+              <Icon name="sync" size={14} />
+            </button>
           </div>
-          <div className="sync-line">
-            <span className={`dot ${catalogSyncing || !online ? 'warn' : syncError ? 'err' : 'ok'}`} />
-            <span>{catalogLabel}</span>
+          <div className="tiny muted">
+            Katalog v{catalogCursor} · app v{APP_VERSION}
           </div>
-          <span>
-            Katalog v{catalogCursor}
-            {lastSyncAt ? ` · ${formatWibDateTime(lastSyncAt)}` : ''}
-          </span>
-          <span>
-            v{APP_VERSION} · data tersimpan lokal
-          </span>
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => void syncCatalog(false)}
-            disabled={syncing || !online}
-            style={{ alignSelf: 'flex-start', marginTop: 2 }}
-          >
-            <Icon name="sync" size={13} /> Sinkronkan katalog
-          </button>
+          {lastSyncAt ? <div className="tiny faint">Terakhir {formatWibDateTime(lastSyncAt)}</div> : null}
         </div>
       </aside>
 
-      <main className="main" id="main-content" tabIndex={-1}>
-        {!online ? (
-          <div className="conn-bar" role="status" data-testid="offline-banner">
-            <Icon name="info" size={15} /> Kamu sedang offline. Semua data tetap tersimpan di perangkat ini.
+      <div className="app-content">
+        <header className="topbar" aria-label="Bilah atas">
+          <div className="topbar-left">
+            <Link to="/" className="topbar-brand" aria-label={APP_NAME}>
+              <img src="/icon-192.png" alt="" width={28} height={28} />
+              <span className="topbar-title">{currentTitle}</span>
+            </Link>
+            <span className="topbar-crumb" aria-hidden="true">
+              {currentTitle}
+            </span>
           </div>
-        ) : null}
-        <AnnouncementsBanner />
-        <Outlet />
-      </main>
+
+          <div className="topbar-right">
+            <div className="topbar-sync hide-mobile" title={lastSyncAt ? `Terakhir ${formatWibDateTime(lastSyncAt)}` : undefined}>
+              <span className={`dot ${dotClass}`} />
+              <span>{syncLabel}</span>
+            </div>
+
+            <ThemePopover compact={false} />
+
+            {isAdmin ? (
+              <a
+                href="/admin"
+                className="btn btn-soft btn-sm topbar-admin"
+                aria-label="Buka Panel Admin"
+                data-testid="topbar-admin-link"
+              >
+                <Icon name="shield" size={15} />
+                <span className="hide-mobile">Panel Admin</span>
+              </a>
+            ) : null}
+
+            <div data-testid="account-chip" className="topbar-account">
+              {auth.authenticated && auth.user ? (
+                <Link to="/settings" className="account-pill" title={auth.user.email}>
+                  <span className="account-pill-avatar" aria-hidden="true">
+                    {(auth.user.name || auth.user.email || '?').slice(0, 1).toUpperCase()}
+                  </span>
+                  <span className="account-pill-name hide-mobile" data-testid="account-chip-name">
+                    {auth.user.name || 'Pemain'}
+                  </span>
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={openAuthModal}
+                  data-testid="sidebar-login"
+                >
+                  <Icon name="logIn" size={15} />
+                  <span>Masuk</span>
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              className="btn btn-ghost btn-icon topbar-menu-btn"
+              onClick={() => setMoreOpen(true)}
+              aria-label="Buka menu dan pengaturan"
+              aria-expanded={moreOpen}
+              data-testid="mobile-menu-trigger"
+            >
+              <Icon name="menu" size={20} />
+            </button>
+          </div>
+        </header>
+
+        <main className="main" id="main-content" tabIndex={-1}>
+          {!online ? (
+            <div className="conn-bar" role="status" data-testid="offline-banner">
+              <Icon name="info" size={15} /> Kamu sedang offline. Semua data tetap tersimpan di perangkat ini.
+            </div>
+          ) : null}
+          {blockedMessage && !auth.authenticated ? (
+            <div className="conn-bar conn-bar-err" role="alert">
+              <Icon name="alert" size={15} /> {blockedMessage}
+            </div>
+          ) : null}
+          <AnnouncementsBanner />
+          <Outlet />
+        </main>
+      </div>
 
       <nav className="bottom-nav" aria-label="Navigasi bawah">
         {BOTTOM_NAV.map((item) => (
           <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => (isActive ? 'active' : '')}>
-            <Icon name={item.icon} size={21} />
+            <Icon name={item.icon} size={20} />
             <span>{item.label}</span>
+            {item.to === '/items' && pendingCount > 0 ? <span className="nav-badge">{pendingCount}</span> : null}
           </NavLink>
         ))}
-        <button type="button" onClick={() => setMoreOpen(true)} aria-label="Menu lainnya" aria-expanded={moreOpen}>
-          <Icon name="menu" size={21} />
-          <span>Lainnya</span>
-          {pendingCount > 0 ? <span className="nav-badge">{pendingCount}</span> : null}
-        </button>
       </nav>
 
-      <MoreSheet open={moreOpen} onClose={() => setMoreOpen(false)} pendingCount={pendingCount} />
+      <MoreSheet
+        open={moreOpen}
+        onClose={() => setMoreOpen(false)}
+        isAdmin={isAdmin}
+        authenticated={Boolean(auth.authenticated && auth.user)}
+        userName={auth.user?.name ?? ''}
+        userEmail={auth.user?.email ?? ''}
+        syncLabel={syncLabel}
+        dotClass={dotClass}
+        catalogCursor={catalogCursor}
+        lastSyncAt={lastSyncAt}
+        syncing={syncing}
+        online={online}
+        onLogin={openAuthModal}
+        onSync={() => void syncCatalog(false)}
+      />
       <ToastViewport />
     </div>
   );

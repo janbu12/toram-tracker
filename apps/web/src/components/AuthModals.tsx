@@ -245,7 +245,7 @@ export function AuthModal() {
             <Button
               variant="secondary"
               type="submit"
-              icon="logout"
+              icon="logIn"
               loading={busy}
               disabled={!online}
               data-testid="test-login-submit"
@@ -256,7 +256,7 @@ export function AuthModal() {
         ) : null}
 
         <div className="hint">
-          Dengan masuk, kamu menyetujui bahwa nama, email, jenis perangkat, dan waktu aktiftas terakhir dicatat agar admin
+          Dengan masuk, kamu menyetujui bahwa nama, email, jenis perangkat, dan waktu aktif terakhir dicatat agar admin
           bisa melihat daftar pemain aktif. Isi pesanan dan catatan farming-mu tidak dilihat admin. Baca{' '}
           <a href="/privacy">kebijakan privasi</a>.
         </div>

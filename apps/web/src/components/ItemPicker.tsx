@@ -156,7 +156,7 @@ export function ItemPicker({
             <div className="hint warn" data-testid="item-no-stack-hint">
               <Icon name="alert" size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} />
               Ukuran stack item ini belum ada di database. Kamu tetap bisa mencatat farming atau membuat pesanan dengan
-              ukuran stack khusus pesanan; untuk transfer dan pengiriman, pengajuan perubahan ukuran stack lewat halaman Item
+              ukuran stack khusus pesanan; untuk transfer dan pengiriman, ajukan perubahan ukuran stack lewat halaman Item
               dulu.
             </div>
           ) : null}

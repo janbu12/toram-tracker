@@ -1,207 +1,105 @@
 # Toram Tracker
 
-Offline-first PWA (Indonesian UI) for multi-account Toram Online spina farmers: shared item catalog, farming/order/stock ledger, gift quota tracking, community item submissions, and admin approval.
+Toram Tracker adalah aplikasi PWA offline-first berbahasa Indonesia untuk mencatat farming spina Toram Online: akun game, pelanggan, pesanan, stok, pengiriman gift/trade, dan histori. Database item bersama dilengkapi lewat usulan yang ditinjau admin. Aplikasi tidak terhubung atau mengotomasi game.
 
-## Prerequisites
+## Status saat ini
 
-- Node.js 24 (server uses the built-in `node:sqlite` module)
-- npm 10
+- Aplikasi pemain, API Fastify, dan panel admin terpisah tersedia dalam satu monorepo. Deployment Vercel melayani pemain di `/`, API di `/api/*`, dan admin di `/admin/`.
+- Lokal memakai SQLite secara default; deployment Vercel memakai Neon Postgres. Login pemain dan admin menggunakan Google.
+- Data katalog Production telah di-seed dari `doc/`: 9.629 item, 1.304 monster, 1.141 map, 8.639 detail item, dan 7 referensi. Data akun/bisnis dari Neon Development juga telah digabung ke Production tanpa mengganti data Production. Sesi Development tidak dipindahkan.
+- Sistem desain `doc/DESIGN.md` telah diterapkan pada aplikasi pemain dan admin: tema Terminal (default), Samudra, dan Violet; pilihan disimpan lintas kedua aplikasi pada perangkat.
 
-## Installation
+## Persyaratan
 
-```bash
-# Install dependencies for all workspaces (packages/*, apps/*)
-npm install
+- Node.js 24 atau lebih baru
+- npm 10 atau lebih baru
 
-# Generate web seed data and build the PWA into apps/web/dist
-npm run build
-
-# Start the server (serves the API and the built PWA on http://127.0.0.1:8787)
-npm run start -w @toram/server
-```
-
-> **Note:** the server serves `apps/web/dist` with `wildcard: false`. Rebuild the web app with `npm run build -w @toram/web` (or `npm run build`) and **restart the server** after any web change.
-
-## Available Scripts
-
-### Root level
-
-| Script | Description |
-|--------|-------------|
-| `npm install` | Install all workspace dependencies |
-| `npm run build` | Generate web seed data and build the web PWA |
-| `npm run typecheck` | Type-check all workspaces (`core`, `server`, `web`) |
-| `npm run test` | Run all unit tests (`core`, `server`, `web`) |
-| `npm run test:e2e` | Run Playwright E2E tests (`@toram/web`) |
-| `npm run dev` | Run server and web dev servers concurrently |
-| `npm run start` | Start the Fastify server (serves built web if present) |
-| `npm run admin:create -- --username <name> --password <min 8 chars>` | Create/update an admin user |
-
-### `@toram/core`
-
-| Script | Description |
-|--------|-------------|
-| `npm run test` | Run 52 core unit tests (5 files) |
-| `npm run typecheck` | Type-check core |
-
-### `@toram/server`
-
-| Script | Description |
-|--------|-------------|
-| `npm run test` | Run 28 server tests (3 files) |
-| `npm run typecheck` | Type-check server |
-| `npm run dev` | Start server with `tsx watch` |
-| `npm run start` | Start server with `tsx` |
-
-### `@toram/web`
-
-| Script | Description |
-|--------|-------------|
-| `npm run test` | Run 18 web unit tests (3 files) |
-| `npm run typecheck` | Type-check web application |
-| `npm run build` | Build PWA (output to `apps/web/dist`, 19 precache entries, ~2.1 MiB) |
-| `npm run test:e2e` | Run 3 Playwright E2E tests (3 suites) |
-
-## Architecture
-
-### Monorepo Structure
-
-```
-Toram-Tracker/
-├── apps/
-│   ├── server/     # Fastify 5 API + built-in SQLite (node:sqlite)
-│   └── web/        # React 19 + Vite 8 PWA (Zustand + IndexedDB)
-├── packages/
-│   └── core/       # Shared domain logic, schemas, and formatting
-├── doc/
-│   ├── PRD_Toram_Tracker_v0.2.md
-│   └── toram-items.json  # 8,490 seed items
-└── scripts/        # Build helpers (e.g. build-web-seed.mjs)
-```
-
-### Stack
-
-- **Web**: React 19 + Vite 8 + TypeScript 5.9 (strict, ESM)
-- **PWA**: `vite-plugin-pwa` (Workbox service worker precache)
-- **State/persistence**: Zustand + `idb` (IndexedDB) for offline-first local data
-- **Routing**: `react-router-dom` v7
-- **Server**: Fastify 5 + `@fastify/cookie` + `@fastify/static` + Node's `node:sqlite`
-- **Testing**: Vitest (unit) + Playwright (E2E)
-
-### Domain Rules (from PRD v0.2)
-
-1. **Quota reset at 03:00 WIB** – daily gift quota resets at 03:00 Western Indonesian Time
-2. **Farming → gudang transfer keeps total stock unchanged** – moving stock between own accounts preserves total stock
-3. **Undo restores stock/quota/remaining** – undoing a ledger entry restores quantities and gift quota
-4. **Admin authentication guards (401/403)** – admin routes require a valid session cookie; admin mutations also require a matching `X-CSRF-Token` header
-5. **Community item submission with captcha and proof** – submissions require solving an arithmetic captcha and (recommended) proof image/link
-6. **Pending → approved workflow** – submitted items start as `menunggu` (pending); they stay private to the submitter's device until an admin approves them into the shared catalog
-
-## API Endpoints
-
-| Method | Path | Notes |
-|--------|------|-------|
-| `GET` | `/api/health` | Server status, catalog version, item counts |
-| `GET` | `/api/catalog?since=<version>` | Shared catalog delta sync |
-| `POST` | `/api/captcha` | Create a one-time arithmetic captcha |
-| `POST` | `/api/submissions` | Create a community item submission (pending) |
-| `GET` | `/api/submissions/:id` | Submission status |
-| `GET` | `/api/admin/session` | Current admin session info |
-| `POST` | `/api/admin/login` | Log in as admin (sets `tt_admin` cookie) |
-| `POST` | `/api/admin/logout` | End admin session |
-| `GET` | `/api/admin/submissions` | List submissions (admin only, 401 without session) |
-| `PATCH` | `/api/admin/submissions/:id` | Edit submission fields (admin + CSRF) |
-| `POST` | `/api/admin/submissions/:id/approve` | Approve submission (admin + CSRF) |
-| `POST` | `/api/admin/submissions/:id/reject` | Reject submission (admin + CSRF) |
-| `GET` | `/api/admin/items` | Search catalog items (admin only) |
-| `PATCH` | `/api/admin/items/:id` | Edit a catalog item (admin + CSRF) |
-
-## Configuration
-
-Salin `.env.example` menjadi `.env` di root repository lalu sesuaikan nilainya. Script server (`npm run dev`, `npm run start -w @toram/server`, `seed:import`, dan `admin:create`) otomatis memuat file tersebut. Path relatif di `.env` dihitung dari root repository.
-
-Environment variables for the server:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | `8787` | Server port |
-| `HOST` | `127.0.0.1` | Server host |
-| `DATA_DIR` | `apps/server/data` | Persistent data directory (SQLite + uploads) |
-| `DB_PATH` | `<DATA_DIR>/toram-tracker.sqlite` | Override SQLite file path |
-| `UPLOAD_DIR` | `<DATA_DIR>/uploads` | Override proof upload directory |
-| `ADMIN_USERNAME` | *(empty)* | Admin username bootstrapped at server start |
-| `ADMIN_PASSWORD` | *(empty)* | Admin password (min 8 chars) bootstrapped at server start |
-| `SERVE_WEB` | `true` | Serve built web files (set `false` to disable) |
-| `WEB_DIST_DIR` | `apps/web/dist` | Path to pre-built web dist |
-| `CAPTCHA_TTL_MINUTES` | `10` | Captcha time-to-live |
-| `PROOF_MAX_BYTES` | `2097152` | Max proof upload size (2 MiB) |
-| `SESSION_TTL_HOURS` | `12` | Admin session TTL |
-| `COOKIE_SECURE` | `false` | Set `true` when serving over HTTPS |
-| `LOGIN_MAX_ATTEMPTS` / `LOGIN_WINDOW_MINUTES` | `10` / `15` | Login rate limit |
-| `SUBMISSIONS_PER_DEVICE_HOUR` / `SUBMISSIONS_PER_IP_HOUR` | `5` / `10` | Submission rate limits |
-| `SUBMISSIONS_PER_DEVICE_DAY` / `SUBMISSIONS_PER_IP_DAY` | `20` / `40` | Submission rate limits |
-
-PowerShell example for local/E2E use:
+## Menyiapkan proyek lokal
 
 ```powershell
-$env:DATA_DIR = 'C:\Users\Acer\AppData\Local\Temp\toram-e2e-test'
-$env:ADMIN_USERNAME = 'admin'
-$env:ADMIN_PASSWORD = 'admin12345'
-$env:SERVE_WEB = 'true'
-$env:PORT = '8787'
-npm run start -w @toram/server
-# open http://127.0.0.1:8787 ; admin login: admin / admin12345
+npm install
+Copy-Item .env.example .env
 ```
 
-## Acceptance Flow (MVP)
+Isi konfigurasi lokal di `.env`. Untuk penggunaan default, `DATABASE_DRIVER=sqlite`; file database dan upload lokal berada di `apps/server/data` kecuali path-nya diubah. Untuk login Google dan fitur upload, isi kredensial yang sesuai. Jangan gunakan URL Production untuk development.
 
-Covered by `apps/web/e2e/toram-tracker-e2e.test.ts`:
+Jalankan semua aplikasi untuk development:
 
-1. **MVP flow** – create farming account with a 30-Day Ticket, create gudang account, create customer, create order for 500 stk (due in 3 days; the order form auto-applies the suggested allocation to the farming account), record 500 stk farming linked to the order, deliver 100 stk via gift, verify delivered = 100 stk and remaining = 400 stk.
-   - Note: seed items have no preset stack size (`stackSize: null`), so the test fills the local stack editor (e.g. 99 item/stk) before entering order quantity.
-2. **Community item submission** – guest opens the submission modal from the Items page, fills name/type/stack and a drop source, reads the arithmetic captcha from the SVG data URL and answers it, uploads a PNG proof, submits, sees the submission with status `menunggu`, and finds the item usable as a private (`Pribadi`) item.
-3. **Admin authentication** – unauthenticated admin API access returns 401; login shows the username badge and admin tabs; an admin mutation without the CSRF token returns 403; logout ends the session and admin API returns 401 again.
-
-### E2E Tests
-
-```bash
-npm run test:e2e -w @toram/web
-# or from repo root
-npm run test:e2e
+```powershell
+npm run dev
 ```
 
-- `apps/web/playwright.config.ts` uses `baseURL: http://127.0.0.1:8787` and a `webServer` block that starts `npm run start -w @toram/server` automatically if no server is already running (`reuseExistingServer: true`), with the temp `DATA_DIR` and admin credentials shown above.
-- Current result: **3 passed (3 suites)** — MVP acceptance flow, community item submission, admin authentication.
+Perintah tersebut menjalankan server API, aplikasi pemain, dan panel admin. Alamat lokal dicetak oleh Vite/server di terminal. Build production lokal:
 
-## Test Status
+```powershell
+npm run build
+npm run start
+```
 
-| Workspace | Suite | Tests | Status |
-|-----------|-------|-------|--------|
-| `@toram/core` | Unit (Vitest) | 52 | ✅ Passing |
-| `@toram/server` | Unit/integration (Vitest) | 28 | ✅ Passing |
-| `@toram/web` | Unit (Vitest) | 18 | ✅ Passing |
-| `@toram/web` | E2E (Playwright) | 3 | ✅ Passing |
-| **Total** | | **101** | ✅ All passing |
+Server melayani hasil build di `apps/web/dist` dan `apps/admin/dist` jika tersedia.
 
-Typecheck (`npm run typecheck`) is clean for all three workspaces.
+## Perintah utama
 
-## Development
+| Perintah | Kegunaan |
+|---|---|
+| `npm run dev` | Menjalankan server, web, dan admin |
+| `npm run dev:server` / `dev:web` / `dev:admin` | Menjalankan satu workspace |
+| `npm run build` | Membuat seed web dan build web serta admin |
+| `npm run typecheck` | Type-check core, server, web, dan admin |
+| `npm run test` | Menjalankan tes unit core, server, dan web |
+| `npm run test:e2e` | Menjalankan Playwright E2E web |
+| `npm run seed:import` | Mengimpor katalog dan data game ke database server yang dikonfigurasi |
+| `npm run sqlite:import` | Mengimpor database SQLite melalui CLI migrasi |
 
-```bash
-# Type-check everything
+Script impor database menargetkan database sesuai konfigurasi environment. Periksa `DATABASE_DRIVER`, `VERCEL_ENV`, dan URL database sebelum menjalankannya; jangan arahkan impor development ke Production tanpa rencana dan backup.
+
+## Struktur proyek
+
+```text
+apps/
+  admin/       React + Vite untuk panel admin
+  server/      Fastify API, SQLite/Postgres, autentikasi dan upload
+  web/         React + Vite PWA untuk pemain
+packages/
+  core/        Model domain, validasi, dan logika bersama
+doc/
+  DESIGN.md    Sistem desain dan panduan UX
+  PRD_*.md     Kebutuhan produk dan catatan deployment
+  session-percakapan.json
+  toram-*.json Data seed katalog dan data game
+```
+
+## Database dan environment
+
+Salin `.env.example` sebagai daftar konfigurasi lengkap. Beberapa perilaku penting:
+
+- `DATABASE_DRIVER=sqlite` memakai SQLite lokal secara default.
+- `DATABASE_DRIVER=postgres` memakai Postgres. Di Vercel, Postgres wajib digunakan; `VERCEL_ENV=production` memilih `DATABASE_URL`, sedangkan local/preview memilih `DATABASE_URL_DEVELOPMENT`.
+- `DATABASE_URL_UNPOOLED` disediakan untuk kebutuhan koneksi langsung seperti migrasi/backup; jangan masukkan kredensial database ke frontend.
+- `DATA_DIR`, `DB_PATH`, dan `UPLOAD_DIR` menentukan penyimpanan lokal. Path relatif dihitung dari root repository.
+- `GOOGLE_CLIENT_ID` dan `ADMIN_EMAIL` mengatur login Google serta identitas admin.
+- `R2_*` mengatur penyimpanan bukti di Cloudflare R2.
+- `AUTH_TEST_MODE` hanya untuk pengujian lokal; jangan aktifkan di Production.
+
+Server tidak mengimpor seed secara otomatis ketika mulai. Gunakan `npm run seed:import` secara sengaja setelah memverifikasi target.
+
+## Antarmuka dan tema
+
+Pengaturan > **Tema warna** menyediakan Terminal (default), Samudra, dan Violet. Preferensi disimpan pada `localStorage` dengan kunci `toram-color-theme`, diterapkan pada kedua aplikasi, dan dipasang sebelum render untuk mencegah kilatan tema yang salah. Token, palet, komponen, dan pedoman aksesibilitas ada di [`doc/DESIGN.md`](doc/DESIGN.md).
+
+## Validasi
+
+```powershell
 npm run typecheck
-
-# Run all unit tests
 npm run test
-
-# Run E2E tests (server must be built and either running or auto-started by Playwright)
 npm run test:e2e
+npm run build
 ```
 
-### Debugging
+Tes E2E memerlukan lingkungan server sesuai `apps/web/playwright.config.ts`. Tes web juga mencakup navigasi keyboard pada dialog: focus trap, Escape, dan pemulihan fokus. Untuk hasil per-workspace, jalankan `npm run test -w @toram/web`, `@toram/server`, atau `@toram/core`.
 
-- Server logs: output of `npm run start -w @toram/server`
-- Web console: browser DevTools → Console
-- IndexedDB: DevTools → Application → IndexedDB
-- Service worker: DevTools → Application → Service Workers
-- Playwright failures keep traces/screenshots in `test-results/` (configured via `trace: 'retain-on-failure'`, `screenshot: 'only-on-failure'`)
+## Dokumentasi terkait
+
+- [`doc/PRD_Toram_Tracker_v0.4.md`](doc/PRD_Toram_Tracker_v0.4.md) — kebutuhan produk serta status migrasi/deployment.
+- [`doc/DESIGN.md`](doc/DESIGN.md) — sistem desain dan UX.
+- [`FINAL_SUMMARY.md`](FINAL_SUMMARY.md) — ringkasan MVP historis dan catatan status terbaru.

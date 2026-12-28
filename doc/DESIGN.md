@@ -424,3 +424,11 @@ The default radius is 4px — subtle enough to feel terminal-native while soften
 - [ ] Contrast checked, including hover and active
 - [ ] Tested on a phone, at 200% zoom, and with reduced motion
 - [ ] Checked once with a screen reader
+
+## Toram Tracker Implementation
+
+- The player settings page exposes **Terminal** (default), **Samudra**, and **Violet** themes. The chosen value is stored as `toram-color-theme` in local storage and shared by the player and admin apps on the same origin.
+- Theme variables are applied in each app's HTML before the application bundle runs to avoid a flash of the wrong theme. Invalid or unavailable saved values fall back to Terminal.
+- Theme tokens are mapped to the existing player and admin component classes; semantic success, warning, error, and info colors remain stable across themes.
+- Shared player dialogs and the admin submission review dialog support Escape, contain keyboard focus, and return focus to the control that opened them.
+- Web unit tests cover the shared dialog's keyboard and focus behavior. Build/typecheck and visual browser checks are part of validating design-system changes; manual screen-reader and device checks remain on the release checklist above.

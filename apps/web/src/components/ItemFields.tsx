@@ -312,7 +312,7 @@ export function ItemFieldsEditor({
           label="Nama Indonesia"
           htmlFor={`${prefix}-nameid`}
           optional
-          hint="Nama dari Toram Nexus bila ada. Boleh dikosongkan; pemain akan melihat nama Inggris."
+          hint="Boleh dikosongkan; pemain akan melihat nama Inggris."
         >
           <input
             id={`${prefix}-nameid`}

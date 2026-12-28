@@ -337,7 +337,7 @@ export function SettingsPage() {
                 </span>
               </div>
               <div className="row wrap gap-sm">
-                <Button variant="primary" icon="logout" onClick={openAuthModal} data-testid="settings-login">
+                <Button variant="primary" icon="logIn" onClick={openAuthModal} data-testid="settings-login">
                   Masuk dengan Google
                 </Button>
               </div>
@@ -361,7 +361,7 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <Field label="Bahasa nama item" htmlFor="settings-language" hint="Bahasa Indonesia memakai nama Toram Nexus bila ada, jika tidak memakai nama Inggris.">
+          <Field label="Bahasa nama item" htmlFor="settings-language" hint="Menampilkan nama Indonesia bila tersedia, jika tidak memakai nama Inggris.">
             <select
               id="settings-language"
               className="select"
